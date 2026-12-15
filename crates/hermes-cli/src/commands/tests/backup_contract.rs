@@ -53,3 +53,26 @@ async fn backup_command_snapshots_and_restores_state_without_printing_secrets() 
         assert!(!text.contains(marker), "{text}");
     }
 }
+
+#[tokio::test]
+async fn backup_storage_and_status_report_usage_without_printing_secrets() {
+    let _guard = test_env_lock::lock_async().await;
+    let tmp = tempdir().expect("tempdir");
+    let home = tmp.path();
+    let _home_guard = TempHomeGuard::new(home);
+    let mut app = build_test_app_with_stream(home).await;
+
+    let marker = "STORAGE_SECRET_MARKER=never-printed-9921";
+    std::fs::write(home.join(".env"), format!("{marker}\n")).unwrap();
+    std::fs::write(home.join("sessions.db"), vec![b's'; 64]).unwrap();
+
+    let usage = command_output(&mut app, "/backup", &[]).await;
+    assert!(usage.contains("/backup storage") && usage.contains("/backup status"));
+    let text = command_output(&mut app, "/backup", &["storage"]).await;
+    let json_raw = command_output(&mut app, "/backup", &["status", "--json"]).await;
+    let json: serde_json::Value = serde_json::from_str(&json_raw).expect("valid storage json");
+    assert!(text.contains("Local storage usage"), "{text}");
+    assert!(json["total_bytes"].as_u64().unwrap() >= 64);
+    assert_eq!(json["buckets"].as_array().unwrap().len(), 7);
+    assert!(!text.contains(marker) && !json_raw.contains(marker));
+}

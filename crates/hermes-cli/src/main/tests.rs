@@ -1605,5 +1605,7 @@ mod tests {
 
     include!("tests/uninstall.rs");
 
+    include!("tests/storage_cli_contract.rs");
+
     mod env_profile_diagnostics;
 }

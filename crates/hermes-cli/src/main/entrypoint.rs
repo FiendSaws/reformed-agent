@@ -46,7 +46,8 @@ fn join_main(runtime_thread: std::thread::JoinHandle<ExitCode>) -> ExitCode {
 
 async fn run_main_with_cli(mut cli: Cli) -> ExitCode {
     let effective_command = cli.effective_command();
-    let runs_before_oneshot = runs_before_oneshot(&effective_command);
+    let runs_before_oneshot = runs_before_oneshot(&effective_command)
+        || matches!(effective_command, CliCommand::Storage(_));
     if (cli.oneshot.is_none() || runs_before_oneshot)
         && !matches!(
             &effective_command,
@@ -755,6 +756,10 @@ async fn run_main_with_cli(mut cli: Cli) -> ExitCode {
         }
         CliCommand::Backup(BackupArgs { output }) => {
             hermes_cli::commands::handle_cli_backup(output).await
+        }
+        CliCommand::Storage(hermes_cli::cli::StorageArgs { json }) => {
+            hermes_cli::commands::handle_cli_storage(json);
+            Ok(())
         }
         CliCommand::Import(ImportArgs { path }) => {
             hermes_cli::commands::handle_cli_import(path).await

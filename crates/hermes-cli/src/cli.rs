@@ -213,6 +213,9 @@ pub enum CliCommand {
     /// Backup configuration and sessions.
     Backup(BackupArgs),
 
+    /// Show local storage usage breakdown for the active profile home.
+    Storage(StorageArgs),
+
     /// Import configuration from backup.
     Import(ImportArgs),
 
@@ -1102,6 +1105,13 @@ pub struct AcpArgs {
 pub struct BackupArgs {
     /// Output path for backup archive.
     pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct StorageArgs {
+    /// Output storage usage as machine-readable JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone, Args)]

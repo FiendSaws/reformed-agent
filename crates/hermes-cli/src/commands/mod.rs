@@ -88,6 +88,7 @@ use hermes_config::{find_node_executable, set_user_config_value, GatewayConfig};
 mod audit;
 pub use audit::run_verify_ledger;
 mod backup_command;
+pub use backup_command::handle_cli_storage;
 mod bench_command;
 pub use bench_command::{
     format_bench_report, format_governance_diagnostics, format_governance_doctor_line,

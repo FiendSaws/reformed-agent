@@ -157,6 +157,13 @@ impl IncrementalThinkStripper {
         }
     }
 
+    /// Discard any buffered partial tag or in-progress `<think>` state.
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.inside = false;
+        self.inside_buf.clear();
+    }
+
     /// True iff we are currently inside an unclosed `<think>` block. Useful
     /// for tests and diagnostics.
     pub fn is_inside(&self) -> bool {
@@ -425,5 +432,15 @@ mod tests {
         assert_eq!(tail_safe_emit_boundary("abc"), 3);
         // `<apple` should not be held back — not a `<think` prefix.
         assert_eq!(tail_safe_emit_boundary("abc<apple"), "abc<apple".len());
+    }
+
+    #[test]
+    fn think_stripper_clear_resets_pending_and_inside_state() {
+        let mut s = IncrementalThinkStripper::new();
+        assert_eq!(s.push("prefix <think>hidden"), "prefix ");
+        assert!(s.is_inside());
+        s.clear();
+        assert!(!s.is_inside());
+        assert_eq!(s.push("fresh text"), "fresh text");
     }
 }

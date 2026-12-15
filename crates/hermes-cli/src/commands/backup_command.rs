@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::{emit_command_output, AgentError, App, CommandResult};
 use put_back::restore;
 
-const USAGE: &str = "Usage:\n  /backup snapshot [list|create [label]|restore <id|number>|prune [N]]\n  /backup storage [--json]\n  /backup export [profile] [-o <file>]\n  /backup import <file> [--name <profile>]";
+const USAGE: &str = "Usage:\n  /backup snapshot [list|create [label]|restore <id|number>|prune [N]]\n  /backup storage [--json]\n  /backup status [--json]\n  /backup export [profile] [-o <file>]\n  /backup import <file> [--name <profile>]";
 const PRUNE_USAGE: &str =
     "Usage: /backup snapshot prune [N], where N is how many snapshots to keep";
 const SNAPSHOTS: &str = "state-snapshots";
@@ -121,12 +121,20 @@ pub(super) fn handle_backup_command(
     let rest = args.get(1..).unwrap_or_default();
     let text = match sub.as_str() {
         "snapshot" => snapshot(&hermes_config::hermes_home(), rest),
-        "storage" => storage::handle(&hermes_config::hermes_home(), rest),
+        "storage" | "status" => storage::handle(&hermes_config::hermes_home(), rest),
         "export" | "import" => profile_argv(&sub, rest).map_or_else(|| USAGE.into(), run_profile),
         _ => USAGE.into(),
     };
     emit_command_output(app, text);
     Ok(CommandResult::Handled)
+}
+
+/// Handle `reformed storage [--json]`, printing local disk usage for the active home.
+pub fn handle_cli_storage(json: bool) {
+    println!(
+        "{}",
+        storage::render_for_home(&hermes_config::hermes_home(), json)
+    );
 }
 
 fn snapshot(home: &Path, args: &[&str]) -> String {

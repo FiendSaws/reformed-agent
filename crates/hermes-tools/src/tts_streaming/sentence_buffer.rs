@@ -132,6 +132,12 @@ impl SentenceBuffer {
         }
     }
 
+    /// Discard any buffered text that has not yet been emitted without
+    /// recording it in the dedup history.
+    pub fn clear_pending(&mut self) {
+        self.buf.clear();
+    }
+
     /// Raw access to the internal buffer (useful for diagnostics and tests).
     pub fn pending_len(&self) -> usize {
         self.buf.len()
@@ -339,5 +345,21 @@ mod tests {
         // Markdown-only text strips to empty in admit() -> finish() returns None.
         let _ = b.push("---");
         assert!(b.finish().is_none());
+    }
+
+    #[test]
+    fn clear_pending_discards_buffered_text_without_polluting_dedup() {
+        let mut b = default_buffer();
+        assert!(b
+            .push("Queued partial sentence waiting to speak")
+            .is_empty());
+        assert!(b.pending_len() > 0);
+        b.clear_pending();
+        assert_eq!(b.pending_len(), 0);
+        assert!(b.finish().is_none());
+
+        // Speaking the same text later must still be admitted (not deduped).
+        let out = b.push("Queued partial sentence waiting to speak. ");
+        assert_eq!(out, ["Queued partial sentence waiting to speak. "]);
     }
 }
