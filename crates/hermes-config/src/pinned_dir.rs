@@ -5,8 +5,9 @@
 //! strictly relative to the pinned directory handle so pathname swaps cannot
 //! redirect inspection.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind};
+use std::time::SystemTime;
 
 /// Entry kind observed without following symlinks or reparse points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,9 +24,30 @@ pub struct PinnedDirEntry {
     pub kind: PinnedEntryKind,
 }
 
-fn validate_single_name(name: &str) -> io::Result<()> {
-    let invalid =
-        name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']);
+/// Entry metadata observed without following symlinks or reparse points.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedEntryStat {
+    pub name: OsString,
+    pub kind: PinnedEntryKind,
+    pub is_link: bool,
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+}
+
+/// Result of opening a directory without following symlinks or reparse points.
+pub enum PinnedDirOpen {
+    Opened(PinnedDir),
+    Missing,
+    Link,
+    Other(io::Error),
+}
+
+fn validate_single_os_name(name: &OsStr) -> io::Result<()> {
+    let bytes = name.as_encoded_bytes();
+    let invalid = bytes.is_empty()
+        || bytes == b"."
+        || bytes == b".."
+        || bytes.iter().any(|&b| matches!(b, b'/' | b'\\' | 0));
     if invalid {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -89,11 +111,51 @@ mod tests {
         for entries in [e1, e2] {
             assert!(entries
                 .iter()
-                .any(|e| e.name == "not-a-dir" && e.kind == PinnedEntryKind::RegularFile));
+                .any(|e| e.name == "sub" && e.kind == PinnedEntryKind::Directory));
             assert!(entries
                 .iter()
-                .any(|e| e.name == "sub" && e.kind == PinnedEntryKind::Directory));
+                .any(|e| e.name == "not-a-dir" && e.kind == PinnedEntryKind::RegularFile));
         }
+    }
+
+    #[test]
+    fn pinned_dir_checked_open_and_stats_cover_all_outcomes() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            PinnedDir::open_existing_checked(&tmp.path().join("missing")),
+            PinnedDirOpen::Missing
+        ));
+        let file_path = tmp.path().join("file.txt");
+        std::fs::write(&file_path, b"hi").unwrap();
+        assert!(matches!(
+            PinnedDir::open_existing_checked(&file_path),
+            PinnedDirOpen::Other(_)
+        ));
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+
+        let PinnedDirOpen::Opened(root) = PinnedDir::open_existing_checked(tmp.path()) else {
+            panic!("expected opened dir");
+        };
+        assert!(matches!(
+            root.open_child_dir_checked(OsStr::new("missing")),
+            PinnedDirOpen::Missing
+        ));
+        assert!(matches!(
+            root.open_child_dir_checked(OsStr::new("bad\0name")),
+            PinnedDirOpen::Other(_)
+        ));
+        assert!(matches!(
+            root.open_child_dir_checked(OsStr::new("file.txt")),
+            PinnedDirOpen::Other(_)
+        ));
+        assert!(matches!(
+            root.open_child_dir_checked(OsStr::new("sub")),
+            PinnedDirOpen::Opened(_)
+        ));
+        let stats = root.list_entries_with_stats().unwrap();
+        assert!(stats
+            .iter()
+            .any(|e| e.name == "file.txt" && e.len == 2 && !e.is_link && e.modified.is_some()));
     }
 
     #[cfg(unix)]
@@ -103,19 +165,30 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let outside = tmp.path().join("outside");
-        std::fs::write(&outside, b"secret").unwrap();
+        std::fs::create_dir(&outside).unwrap();
         let link = tmp.path().join("link");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        assert!(PinnedDir::open_existing(&link).is_err());
+        assert!(matches!(
+            PinnedDir::open_existing_checked(&link),
+            PinnedDirOpen::Link
+        ));
         let root = PinnedDir::open_existing(tmp.path()).unwrap().unwrap();
+        assert!(root.open_child_dir("link").is_err());
+        assert!(matches!(
+            root.open_child_dir_checked(OsStr::new("link")),
+            PinnedDirOpen::Link
+        ));
         assert!(root.read_regular_file("link").is_err());
         assert!(root.lock_existing_regular_file("link").is_err());
-        let entries = root.list_entries().unwrap();
+        let entries = root.list_entries_with_stats().unwrap();
         assert!(entries
             .iter()
-            .any(|e| e.name == "link" && e.kind == PinnedEntryKind::Other));
+            .any(|e| e.name == "link" && e.kind == PinnedEntryKind::Other && e.is_link));
 
-        assert!(imp::finish_readdir(Vec::new(), libc::EIO).is_err());
-        let reg_fd = std::fs::File::open(&outside).unwrap().into_raw_fd();
-        assert!(imp::RawDirGuard::from_raw(reg_fd, std::ptr::null_mut()).is_err());
+        let raw_fd = std::fs::File::open(tmp.path()).unwrap().into_raw_fd();
+        assert!(unix::RawDirGuard::from_raw(raw_fd, std::ptr::null_mut()).is_err());
+        assert!(unix::finish_readdir(Vec::new(), libc::EIO).is_err());
     }
 }

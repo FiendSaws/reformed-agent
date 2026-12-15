@@ -1,12 +1,15 @@
-use super::{validate_single_name, PinnedDirEntry, PinnedEntryKind};
-use std::ffi::{CStr, CString, OsString};
+use super::{
+    validate_single_os_name, PinnedDirEntry, PinnedDirOpen, PinnedEntryKind, PinnedEntryStat,
+};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read};
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
 use std::path::Path;
 use std::ptr::NonNull;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct PinnedDir {
     dir: File,
@@ -49,8 +52,8 @@ fn ensure_regular_file(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn openat_file(parent: RawFd, name: &str, flags: libc::c_int) -> io::Result<Option<File>> {
-    validate_single_name(name)?;
+fn openat_file_os(parent: RawFd, name: &OsStr, flags: libc::c_int) -> io::Result<Option<File>> {
+    validate_single_os_name(name)?;
     let cname = CString::new(name.as_bytes()).expect("validated no interior NUL");
     // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -68,7 +71,17 @@ fn openat_file(parent: RawFd, name: &str, flags: libc::c_int) -> io::Result<Opti
     Ok(Some(unsafe { File::from_raw_fd(fd) }))
 }
 
-fn stat_entry_kind(parent: RawFd, name: &CStr) -> io::Result<PinnedEntryKind> {
+fn openat_file(parent: RawFd, name: &str, flags: libc::c_int) -> io::Result<Option<File>> {
+    openat_file_os(parent, OsStr::new(name), flags)
+}
+
+fn unix_mtime(st: &libc::stat) -> Option<SystemTime> {
+    let secs = u64::try_from(st.st_mtime).ok()?;
+    let nanos = u32::try_from(st.st_mtime_nsec).unwrap_or(0);
+    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+}
+
+fn stat_entry(parent: RawFd, name: &CStr) -> io::Result<PinnedEntryStat> {
     let mut st = std::mem::MaybeUninit::<libc::stat>::zeroed();
     // SAFETY: `parent` is a valid directory fd, `name` is NUL-terminated, `st` is writable.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -80,17 +93,30 @@ fn stat_entry_kind(parent: RawFd, name: &CStr) -> io::Result<PinnedEntryKind> {
             libc::AT_SYMLINK_NOFOLLOW,
         )
     };
-    let mode = (rc == 0)
+    let st = (rc == 0)
         .then(|| {
             // SAFETY: `fstatat` succeeded and initialized `st`.
             // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-            unsafe { st.assume_init().st_mode & libc::S_IFMT }
+            unsafe { st.assume_init() }
         })
         .ok_or_else(io::Error::last_os_error)?;
-    Ok(match mode {
-        libc::S_IFREG => PinnedEntryKind::RegularFile,
-        libc::S_IFDIR => PinnedEntryKind::Directory,
-        _ => PinnedEntryKind::Other,
+    let mode = st.st_mode & libc::S_IFMT;
+    let (kind, is_link, len, modified) = match mode {
+        libc::S_IFREG => (
+            PinnedEntryKind::RegularFile,
+            false,
+            u64::try_from(st.st_size).unwrap_or(0),
+            unix_mtime(&st),
+        ),
+        libc::S_IFDIR => (PinnedEntryKind::Directory, false, 0, None),
+        _ => (PinnedEntryKind::Other, mode == libc::S_IFLNK, 0, None),
+    };
+    Ok(PinnedEntryStat {
+        name: OsString::from_vec(name.to_bytes().to_vec()),
+        kind,
+        is_link,
+        len,
+        modified,
     })
 }
 
@@ -113,10 +139,7 @@ fn clear_errno() {
     }
 }
 
-pub(super) fn finish_readdir(
-    entries: Vec<PinnedDirEntry>,
-    err_code: i32,
-) -> io::Result<Vec<PinnedDirEntry>> {
+pub(super) fn finish_readdir<T>(entries: Vec<T>, err_code: i32) -> io::Result<Vec<T>> {
     if err_code == 0 {
         Ok(entries)
     } else {
@@ -125,8 +148,6 @@ pub(super) fn finish_readdir(
 }
 
 fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
-    // Open an independent open file description for `.` relative to `parent`
-    // so concurrent `list_entries()` calls never share a `readdir` offset.
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: `parent` is a valid directory fd and `c"."` is NUL-terminated.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -140,6 +161,18 @@ fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
     RawDirGuard::from_raw(dup_fd, raw)
 }
 
+fn classify_root_open_error(path: &Path, err: io::Error) -> PinnedDirOpen {
+    if err.kind() == ErrorKind::NotFound {
+        return PinnedDirOpen::Missing;
+    }
+    if err.raw_os_error() == Some(libc::ELOOP)
+        || std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return PinnedDirOpen::Link;
+    }
+    PinnedDirOpen::Other(err)
+}
+
 impl PinnedDir {
     pub fn open_existing(path: &Path) -> io::Result<Option<Self>> {
         let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
@@ -150,12 +183,43 @@ impl PinnedDir {
         }
     }
 
+    pub fn open_existing_checked(path: &Path) -> PinnedDirOpen {
+        let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        match OpenOptions::new().read(true).custom_flags(flags).open(path) {
+            Ok(dir) => PinnedDirOpen::Opened(Self { dir }),
+            Err(err) => classify_root_open_error(path, err),
+        }
+    }
+
     pub fn open_child_dir(&self, name: &str) -> io::Result<Option<Self>> {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         let Some(dir) = openat_file(self.dir.as_raw_fd(), name, flags)? else {
             return Ok(None);
         };
         Ok(Some(Self { dir }))
+    }
+
+    pub fn open_child_dir_checked(&self, name: &OsStr) -> PinnedDirOpen {
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        match openat_file_os(self.dir.as_raw_fd(), name, flags) {
+            Ok(Some(dir)) => PinnedDirOpen::Opened(Self { dir }),
+            Ok(None) => PinnedDirOpen::Missing,
+            Err(err) => self.classify_child_open_error(name, err),
+        }
+    }
+
+    fn classify_child_open_error(&self, name: &OsStr, err: io::Error) -> PinnedDirOpen {
+        if err.raw_os_error() == Some(libc::ELOOP) || self.child_is_symlink(name) {
+            return PinnedDirOpen::Link;
+        }
+        PinnedDirOpen::Other(err)
+    }
+
+    fn child_is_symlink(&self, name: &OsStr) -> bool {
+        let Ok(cname) = CString::new(name.as_bytes()) else {
+            return false;
+        };
+        stat_entry(self.dir.as_raw_fd(), &cname).is_ok_and(|s| s.is_link)
     }
 
     pub fn lock_existing_regular_file(&self, name: &str) -> io::Result<Option<File>> {
@@ -169,6 +233,17 @@ impl PinnedDir {
     }
 
     pub fn list_entries(&self) -> io::Result<Vec<PinnedDirEntry>> {
+        Ok(self
+            .list_entries_with_stats()?
+            .into_iter()
+            .map(|e| PinnedDirEntry {
+                name: e.name,
+                kind: e.kind,
+            })
+            .collect())
+    }
+
+    pub fn list_entries_with_stats(&self) -> io::Result<Vec<PinnedEntryStat>> {
         let guard = open_raw_dir(self.dir.as_raw_fd())?;
         let mut entries = Vec::new();
         loop {
@@ -186,11 +261,7 @@ impl PinnedDir {
             if bytes == b"." || bytes == b".." {
                 continue;
             }
-            let kind = stat_entry_kind(self.dir.as_raw_fd(), cname)?;
-            entries.push(PinnedDirEntry {
-                name: OsString::from_vec(bytes.to_vec()),
-                kind,
-            });
+            entries.push(stat_entry(self.dir.as_raw_fd(), cname)?);
         }
     }
 

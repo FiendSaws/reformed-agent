@@ -1,3 +1,6 @@
+use std::ffi::OsString;
+use std::fs;
+
 use super::*;
 use tempfile::tempdir;
 
@@ -99,24 +102,18 @@ fn detects_expired_temp_uploads_without_double_counting_totals() {
     let now = SystemTime::now();
     let old_mtime = now - Duration::from_secs(7200);
     let fresh_mtime = now - Duration::from_secs(60);
-    fs::File::options()
-        .write(true)
-        .open(&stale_upload)
-        .unwrap()
-        .set_modified(old_mtime)
-        .unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&fresh_upload)
-        .unwrap()
-        .set_modified(fresh_mtime)
-        .unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&stale_tmp)
-        .unwrap()
-        .set_modified(old_mtime)
-        .unwrap();
+    for (path, mtime) in [
+        (&stale_upload, old_mtime),
+        (&fresh_upload, fresh_mtime),
+        (&stale_tmp, old_mtime),
+    ] {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    }
 
     let report = collect_storage_usage_at(home.path(), now, 3600);
     assert_eq!(report.total_bytes, 448);
@@ -150,22 +147,33 @@ fn format_bytes_covers_all_units() {
 }
 
 #[test]
-fn walk_entry_handles_missing_paths_depth_cap_and_reparse_attr() {
+fn walk_pinned_entry_handles_missing_child_and_depth_cap() {
     let dir = tempdir().unwrap();
-    let mut totals = WalkTotals::default();
-    walk_entry(&dir.path().join("missing"), 0, None, &mut totals);
-    assert_eq!(totals.files, 0);
-    assert_eq!(totals.bytes, 0);
-
     let nested = dir.path().join("nested");
     fs::create_dir_all(&nested).unwrap();
     fs::write(nested.join("deep.bin"), vec![b'd'; 99]).unwrap();
-    walk_entry(&nested, MAX_WALK_DEPTH, None, &mut totals);
-    assert_eq!(totals.files, 0);
-    assert_eq!(totals.bytes, 0);
 
-    assert!(is_reparse_point_attr(0x400));
-    assert!(!is_reparse_point_attr(0x20));
+    let PinnedDirOpen::Opened(root) = PinnedDir::open_existing_checked(dir.path()) else {
+        panic!("expected opened dir");
+    };
+    let mut totals = WalkTotals::default();
+    let missing_entry = PinnedEntryStat {
+        name: OsString::from("vanished"),
+        kind: PinnedEntryKind::Directory,
+        is_link: false,
+        len: 0,
+        modified: None,
+    };
+    walk_pinned_entry(&root, &missing_entry, 0, None, &mut totals);
+    let nested_entry = PinnedEntryStat {
+        name: OsString::from("nested"),
+        kind: PinnedEntryKind::Directory,
+        is_link: false,
+        len: 0,
+        modified: None,
+    };
+    walk_pinned_entry(&root, &nested_entry, MAX_WALK_DEPTH, None, &mut totals);
+    assert_eq!((totals.files, totals.bytes, totals.links), (0, 0, 0));
 }
 
 #[test]
@@ -190,16 +198,113 @@ fn format_report_sanitizes_control_characters_and_shows_skipped_links() {
 
 #[cfg(unix)]
 #[test]
-fn symlinks_are_counted_as_skipped_and_never_followed() {
-    let home = tempdir().unwrap();
-    let outside = tempdir().unwrap();
-    let secret = outside.path().join("outside.bin");
-    fs::write(&secret, vec![b'z'; 4096]).unwrap();
-    std::os::unix::fs::symlink(&secret, home.path().join("link.bin")).unwrap();
+fn unix_root_child_and_replaced_directory_symlinks_are_rejected_and_counted() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(home.join("sub")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.bin"), vec![b'z'; 4096]).unwrap();
 
-    let report = collect_storage_usage(home.path());
-    assert_eq!(report.total_bytes, 0);
-    assert_eq!(report.total_files, 0);
-    assert_eq!(report.skipped_links, 1);
-    assert!(format_report(&report).contains("Skipped 1 symbolic link(s)."));
+    let root_link = tmp.path().join("home-link");
+    std::os::unix::fs::symlink(&outside, &root_link).unwrap();
+    let root_report = collect_storage_usage(&root_link);
+    assert_eq!(
+        (
+            root_report.total_bytes,
+            root_report.total_files,
+            root_report.skipped_links
+        ),
+        (0, 0, 1)
+    );
+
+    std::os::unix::fs::symlink(outside.join("secret.bin"), home.join("link.bin")).unwrap();
+    let child_report = collect_storage_usage(&home);
+    assert_eq!(
+        (
+            child_report.total_bytes,
+            child_report.total_files,
+            child_report.skipped_links
+        ),
+        (0, 0, 1)
+    );
+
+    let PinnedDirOpen::Opened(pinned) = PinnedDir::open_existing_checked(&home) else {
+        panic!("expected opened home");
+    };
+    let sub_entry = pinned
+        .list_entries_with_stats()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "sub")
+        .unwrap();
+    fs::remove_dir(home.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join("sub")).unwrap();
+    let mut totals = WalkTotals::default();
+    walk_pinned_entry(&pinned, &sub_entry, 0, None, &mut totals);
+    assert_eq!((totals.bytes, totals.files, totals.links), (0, 0, 1));
+}
+
+#[cfg(windows)]
+fn make_junction(base: &Path, link_rel: &str, target_rel: &str) {
+    let out = std::process::Command::new("cmd")
+        .current_dir(base)
+        .args(["/D", "/C", "mklink", "/J", link_rel, target_rel])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_root_child_and_replaced_directory_junctions_are_rejected_and_counted() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(home.join("sub")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.bin"), vec![b'z'; 4096]).unwrap();
+
+    make_junction(tmp.path(), "home-junc", "outside");
+    let root_junc = tmp.path().join("home-junc");
+    let root_report = collect_storage_usage(&root_junc);
+    assert_eq!(
+        (
+            root_report.total_bytes,
+            root_report.total_files,
+            root_report.skipped_links
+        ),
+        (0, 0, 1)
+    );
+
+    make_junction(tmp.path(), r"home\child-junc", "outside");
+    let child_report = collect_storage_usage(&home);
+    assert_eq!(
+        (
+            child_report.total_bytes,
+            child_report.total_files,
+            child_report.skipped_links
+        ),
+        (0, 0, 1)
+    );
+
+    let PinnedDirOpen::Opened(pinned) = PinnedDir::open_existing_checked(&home) else {
+        panic!("expected opened home");
+    };
+    let sub_entry = pinned
+        .list_entries_with_stats()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "sub")
+        .unwrap();
+    fs::remove_dir(home.join("sub")).unwrap();
+    make_junction(tmp.path(), r"home\sub", "outside");
+    let mut totals = WalkTotals::default();
+    walk_pinned_entry(&pinned, &sub_entry, 0, None, &mut totals);
+    assert_eq!((totals.bytes, totals.files, totals.links), (0, 0, 1));
+    drop(pinned);
+
+    let _ = fs::remove_dir(&root_junc);
+    let _ = fs::remove_dir(home.join("child-junc"));
+    let _ = fs::remove_dir(home.join("sub"));
 }

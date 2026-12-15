@@ -243,7 +243,7 @@ async fn stopping_mid_sentence_keeps_text_and_counts_only_forwarded_audio() {
         *pcm.chunks.lock().unwrap(),
         [(text.to_string(), Bytes::from_static(b"first"))]
     );
-    assert_eq!(*pcm.sentence_ends.lock().unwrap(), [text]);
+    assert!(pcm.sentence_ends.lock().unwrap().is_empty());
     assert_eq!(outcome.stats.sentences_emitted, 1);
     assert_eq!(outcome.stats.pcm_chunks_forwarded, 1);
     assert_eq!(outcome.stats.pcm_bytes_forwarded, 5);

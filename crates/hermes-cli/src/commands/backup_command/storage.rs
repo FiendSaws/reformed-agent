@@ -1,10 +1,10 @@
 //! Local storage usage breakdown for `reformed storage [--json]` and
 //! `/backup storage|status [--json]`.
 
-use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use hermes_config::pinned_dir::{PinnedDir, PinnedDirOpen, PinnedEntryKind, PinnedEntryStat};
 use serde::Serialize;
 
 const USAGE: &str = "Usage: /backup storage [--json]";
@@ -99,23 +99,25 @@ pub(crate) fn collect_storage_usage_at(
     let mut expired_files = 0usize;
     let cutoff = now.checked_sub(Duration::from_secs(temp_upload_ttl_secs));
 
-    if let Ok(entries) = fs::read_dir(home) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name_lossy = name.to_string_lossy();
-            let idx = classify_top_level(&name_lossy);
-            let entry_cutoff = is_temp_upload_entry(&name_lossy)
-                .then_some(cutoff)
-                .flatten();
-            let mut totals = WalkTotals::default();
-            walk_entry(&path, 0, entry_cutoff, &mut totals);
-            buckets[idx].bytes = buckets[idx].bytes.saturating_add(totals.bytes);
-            buckets[idx].files = buckets[idx].files.saturating_add(totals.files);
-            skipped_links = skipped_links.saturating_add(totals.links);
-            expired_bytes = expired_bytes.saturating_add(totals.expired_bytes);
-            expired_files = expired_files.saturating_add(totals.expired_files);
+    match PinnedDir::open_existing_checked(home) {
+        PinnedDirOpen::Opened(root) => {
+            if let Ok(entries) = root.list_entries_with_stats() {
+                for entry in entries {
+                    let name = entry.name.to_string_lossy();
+                    let idx = classify_top_level(&name);
+                    let entry_cutoff = is_temp_upload_entry(&name).then_some(cutoff).flatten();
+                    let mut totals = WalkTotals::default();
+                    walk_pinned_entry(&root, &entry, 0, entry_cutoff, &mut totals);
+                    buckets[idx].bytes = buckets[idx].bytes.saturating_add(totals.bytes);
+                    buckets[idx].files = buckets[idx].files.saturating_add(totals.files);
+                    skipped_links = skipped_links.saturating_add(totals.links);
+                    expired_bytes = expired_bytes.saturating_add(totals.expired_bytes);
+                    expired_files = expired_files.saturating_add(totals.expired_files);
+                }
+            }
         }
+        PinnedDirOpen::Link => skipped_links = 1,
+        PinnedDirOpen::Missing | PinnedDirOpen::Other(_) => {}
     }
 
     let total_bytes = buckets
@@ -194,59 +196,50 @@ fn is_temp_upload_entry(name: &str) -> bool {
     )
 }
 
-fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if is_reparse_point_attr(meta.file_attributes()) {
-            return true;
+fn record_file(
+    len: u64,
+    modified: Option<SystemTime>,
+    expiry_cutoff: Option<SystemTime>,
+    totals: &mut WalkTotals,
+) {
+    totals.bytes = totals.bytes.saturating_add(len);
+    totals.files = totals.files.saturating_add(1);
+    if let (Some(cutoff), Some(mtime)) = (expiry_cutoff, modified) {
+        if mtime < cutoff {
+            totals.expired_bytes = totals.expired_bytes.saturating_add(len);
+            totals.expired_files = totals.expired_files.saturating_add(1);
         }
     }
-    false
 }
 
-#[cfg(any(windows, test))]
-fn is_reparse_point_attr(attributes: u32) -> bool {
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-}
-
-fn walk_entry(
-    path: &Path,
+fn walk_pinned_entry(
+    parent: &PinnedDir,
+    entry: &PinnedEntryStat,
     depth: usize,
     expiry_cutoff: Option<SystemTime>,
     totals: &mut WalkTotals,
 ) {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return;
-    };
-    if is_link_or_reparse(&meta) {
+    if entry.is_link {
         totals.links = totals.links.saturating_add(1);
         return;
     }
-    let ft = meta.file_type();
-    if ft.is_file() {
-        let len = meta.len();
-        totals.bytes = totals.bytes.saturating_add(len);
-        totals.files = totals.files.saturating_add(1);
-        if let Some(cutoff) = expiry_cutoff {
-            if meta.modified().is_ok_and(|mtime| mtime < cutoff) {
-                totals.expired_bytes = totals.expired_bytes.saturating_add(len);
-                totals.expired_files = totals.expired_files.saturating_add(1);
+    if entry.kind == PinnedEntryKind::RegularFile {
+        record_file(entry.len, entry.modified, expiry_cutoff, totals);
+        return;
+    }
+    if entry.kind != PinnedEntryKind::Directory || depth >= MAX_WALK_DEPTH {
+        return;
+    }
+    match parent.open_child_dir_checked(&entry.name) {
+        PinnedDirOpen::Opened(child) => {
+            if let Ok(children) = child.list_entries_with_stats() {
+                for child_entry in &children {
+                    walk_pinned_entry(&child, child_entry, depth + 1, expiry_cutoff, totals);
+                }
             }
         }
-        return;
-    }
-    if !ft.is_dir() || depth >= MAX_WALK_DEPTH {
-        return;
-    }
-    if let Ok(entries) = fs::read_dir(path) {
-        for entry in entries.flatten() {
-            walk_entry(&entry.path(), depth + 1, expiry_cutoff, totals);
-        }
+        PinnedDirOpen::Link => totals.links = totals.links.saturating_add(1),
+        PinnedDirOpen::Missing | PinnedDirOpen::Other(_) => {}
     }
 }
 

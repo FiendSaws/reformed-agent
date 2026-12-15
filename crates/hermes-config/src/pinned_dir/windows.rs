@@ -1,4 +1,6 @@
-use super::{validate_single_name, PinnedDirEntry, PinnedEntryKind};
+use super::{
+    validate_single_os_name, PinnedDirEntry, PinnedDirOpen, PinnedEntryKind, PinnedEntryStat,
+};
 use crate::{file_identity_from_file, FileIdentity};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata, OpenOptions};
@@ -9,6 +11,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::null_mut;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
@@ -48,6 +51,19 @@ fn ensure_non_reparse_dir(handle: &File) -> io::Result<FileIdentity> {
         .ok_or_else(|| io::Error::other("pinned directory identity unavailable"))
 }
 
+fn classify_dir_handle(handle: File) -> PinnedDirOpen {
+    if handle.metadata().is_ok_and(|meta| is_reparse(&meta)) {
+        return PinnedDirOpen::Link;
+    }
+    match ensure_non_reparse_dir(&handle) {
+        Ok(identity) => PinnedDirOpen::Opened(PinnedDir {
+            handle,
+            _identity: identity,
+        }),
+        Err(err) => PinnedDirOpen::Other(err),
+    }
+}
+
 fn ensure_non_reparse_regular_file(file: &File) -> io::Result<()> {
     let meta = file.metadata()?;
     if is_reparse(&meta) || !meta.is_file() {
@@ -81,11 +97,11 @@ fn nt_open_result(status: i32, out_handle: HANDLE) -> io::Result<Option<File>> {
     Ok(Some(File::from(owned)))
 }
 
-fn encode_relative_segment(segment: Option<&str>) -> io::Result<(Vec<u16>, u16)> {
+fn encode_relative_segment(segment: Option<&OsStr>) -> io::Result<(Vec<u16>, u16)> {
     let wide: Vec<u16> = match segment {
         Some(name) => {
-            validate_single_name(name)?;
-            OsStr::new(name).encode_wide().collect()
+            validate_single_os_name(name)?;
+            name.encode_wide().collect()
         }
         None => Vec::new(),
     };
@@ -96,7 +112,7 @@ fn encode_relative_segment(segment: Option<&str>) -> io::Result<(Vec<u16>, u16)>
 
 fn nt_open_relative(
     parent: &File,
-    segment: Option<&str>,
+    segment: Option<&OsStr>,
     desired_access: u32,
     extra_options: u32,
 ) -> io::Result<Option<File>> {
@@ -140,40 +156,66 @@ fn nt_open_relative(
     nt_open_result(status, out_handle)
 }
 
-fn parse_dir_records(bytes: &[u8], entries: &mut Vec<PinnedDirEntry>) -> io::Result<()> {
+fn filetime_to_system_time(ticks: i64) -> Option<SystemTime> {
+    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+    let ticks = u64::try_from(ticks).ok()?.checked_sub(EPOCH_DIFF_100NS)?;
+    let secs = ticks / 10_000_000;
+    let nanos = ((ticks % 10_000_000) * 100) as u32;
+    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+}
+
+fn read_bytes(bytes: &[u8], at: usize, len: usize) -> io::Result<&[u8]> {
+    at.checked_add(len)
+        .and_then(|end| bytes.get(at..end))
+        .ok_or_else(|| io::Error::other("directory listing ran past buffer"))
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> io::Result<u32> {
+    let mut raw = [0u8; 4];
+    raw.copy_from_slice(read_bytes(bytes, at, 4)?);
+    Ok(u32::from_ne_bytes(raw))
+}
+
+fn read_i64(bytes: &[u8], at: usize) -> io::Result<i64> {
+    let mut raw = [0u8; 8];
+    raw.copy_from_slice(read_bytes(bytes, at, 8)?);
+    Ok(i64::from_ne_bytes(raw))
+}
+
+fn parse_dir_records(bytes: &[u8], entries: &mut Vec<PinnedEntryStat>) -> io::Result<()> {
     type Info = FILE_ID_BOTH_DIR_INFO;
-    let read = |at: usize, len: usize| {
-        at.checked_add(len)
-            .and_then(|end| bytes.get(at..end))
-            .ok_or_else(|| io::Error::other("directory listing ran past buffer"))
-    };
-    let word = |at: usize| -> io::Result<u32> {
-        let mut raw = [0u8; 4];
-        raw.copy_from_slice(read(at, 4)?);
-        Ok(u32::from_ne_bytes(raw))
-    };
     let mut at = 0usize;
     loop {
-        let next = word(at + offset_of!(Info, NextEntryOffset))?;
-        let attrs = word(at + offset_of!(Info, FileAttributes))?;
-        let name_len = word(at + offset_of!(Info, FileNameLength))? as usize;
-        let name: Vec<u16> = read(at + offset_of!(Info, FileName), name_len)?
+        let next = read_u32(bytes, at + offset_of!(Info, NextEntryOffset))?;
+        let attrs = read_u32(bytes, at + offset_of!(Info, FileAttributes))?;
+        let end_of_file = read_i64(bytes, at + offset_of!(Info, EndOfFile))?;
+        let last_write = read_i64(bytes, at + offset_of!(Info, LastWriteTime))?;
+        let name_len = read_u32(bytes, at + offset_of!(Info, FileNameLength))? as usize;
+        let name: Vec<u16> = read_bytes(bytes, at + offset_of!(Info, FileName), name_len)?
             .as_chunks::<2>()
             .0
             .iter()
             .map(|&pair| u16::from_ne_bytes(pair))
             .collect();
         if name != [0x2e] && name != [0x2e, 0x2e] {
-            let kind = if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                PinnedEntryKind::Other
+            let is_link = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+            let (kind, len, modified) = if is_link {
+                (PinnedEntryKind::Other, 0, None)
             } else if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
-                PinnedEntryKind::Directory
+                (PinnedEntryKind::Directory, 0, None)
             } else {
-                PinnedEntryKind::RegularFile
+                (
+                    PinnedEntryKind::RegularFile,
+                    u64::try_from(end_of_file).unwrap_or(0),
+                    filetime_to_system_time(last_write),
+                )
             };
-            entries.push(PinnedDirEntry {
+            entries.push(PinnedEntryStat {
                 name: OsString::from_wide(&name),
                 kind,
+                is_link,
+                len,
+                modified,
             });
         }
         if next == 0 {
@@ -183,10 +225,7 @@ fn parse_dir_records(bytes: &[u8], entries: &mut Vec<PinnedDirEntry>) -> io::Res
     }
 }
 
-fn finish_dir_enum(
-    entries: Vec<PinnedDirEntry>,
-    err: io::Error,
-) -> io::Result<Vec<PinnedDirEntry>> {
+fn finish_dir_enum<T>(entries: Vec<T>, err: io::Error) -> io::Result<Vec<T>> {
     if err.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
         Ok(entries)
     } else {
@@ -201,32 +240,37 @@ pub struct PinnedDir {
 
 impl PinnedDir {
     pub fn open_existing(path: &Path) -> io::Result<Option<Self>> {
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        if is_reparse(&meta) || !meta.is_dir() {
-            return Err(io::Error::new(
+        match Self::open_existing_checked(path) {
+            PinnedDirOpen::Opened(dir) => Ok(Some(dir)),
+            PinnedDirOpen::Missing => Ok(None),
+            PinnedDirOpen::Link => Err(io::Error::new(
                 ErrorKind::InvalidInput,
                 "target is not a real directory",
-            ));
+            )),
+            PinnedDirOpen::Other(err) => Err(err),
         }
-        let handle = OpenOptions::new()
+    }
+
+    pub fn open_existing_checked(path: &Path) -> PinnedDirOpen {
+        match OpenOptions::new()
             .access_mode(DIR_ACCESS)
             .share_mode(SHARE_ALL)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)?;
-        let identity = ensure_non_reparse_dir(&handle)?;
-        Ok(Some(Self {
-            handle,
-            _identity: identity,
-        }))
+            .open(path)
+        {
+            Ok(handle) => classify_dir_handle(handle),
+            Err(err) if err.kind() == ErrorKind::NotFound => PinnedDirOpen::Missing,
+            Err(err) => PinnedDirOpen::Other(err),
+        }
     }
 
     pub fn open_child_dir(&self, name: &str) -> io::Result<Option<Self>> {
-        let Some(handle) =
-            nt_open_relative(&self.handle, Some(name), DIR_ACCESS, FILE_DIRECTORY_FILE)?
+        let Some(handle) = nt_open_relative(
+            &self.handle,
+            Some(OsStr::new(name)),
+            DIR_ACCESS,
+            FILE_DIRECTORY_FILE,
+        )?
         else {
             return Ok(None);
         };
@@ -237,10 +281,22 @@ impl PinnedDir {
         }))
     }
 
+    pub fn open_child_dir_checked(&self, name: &OsStr) -> PinnedDirOpen {
+        match nt_open_relative(&self.handle, Some(name), DIR_ACCESS, 0) {
+            Ok(Some(handle)) => classify_dir_handle(handle),
+            Ok(None) => PinnedDirOpen::Missing,
+            Err(err) => PinnedDirOpen::Other(err),
+        }
+    }
+
     pub fn lock_existing_regular_file(&self, name: &str) -> io::Result<Option<File>> {
         let access = FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-        let Some(file) =
-            nt_open_relative(&self.handle, Some(name), access, FILE_NON_DIRECTORY_FILE)?
+        let Some(file) = nt_open_relative(
+            &self.handle,
+            Some(OsStr::new(name)),
+            access,
+            FILE_NON_DIRECTORY_FILE,
+        )?
         else {
             return Ok(None);
         };
@@ -250,6 +306,17 @@ impl PinnedDir {
     }
 
     pub fn list_entries(&self) -> io::Result<Vec<PinnedDirEntry>> {
+        Ok(self
+            .list_entries_with_stats()?
+            .into_iter()
+            .map(|e| PinnedDirEntry {
+                name: e.name,
+                kind: e.kind,
+            })
+            .collect())
+    }
+
+    pub fn list_entries_with_stats(&self) -> io::Result<Vec<PinnedEntryStat>> {
         let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
         let enum_handle = nt_open_relative(&self.handle, None, access, FILE_DIRECTORY_FILE)?
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "pinned directory disappeared"))?;
@@ -279,8 +346,13 @@ impl PinnedDir {
 
     pub fn read_regular_file(&self, name: &str) -> io::Result<Vec<u8>> {
         let access = FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-        let mut file = nt_open_relative(&self.handle, Some(name), access, FILE_NON_DIRECTORY_FILE)?
-            .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "entry disappeared"))?;
+        let mut file = nt_open_relative(
+            &self.handle,
+            Some(OsStr::new(name)),
+            access,
+            FILE_NON_DIRECTORY_FILE,
+        )?
+        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "entry disappeared"))?;
         ensure_non_reparse_regular_file(&file)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
@@ -289,66 +361,5 @@ impl PinnedDir {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_junction(dir: &Path, link_rel: &str, target_rel: &str) {
-        let made = std::process::Command::new("cmd")
-            .current_dir(dir)
-            .args(["/D", "/C", "mklink", "/J", link_rel, target_rel])
-            .output()
-            .unwrap();
-        assert!(made.status.success());
-    }
-
-    fn open_dir_handle(path: &Path, flags: u32) -> File {
-        OpenOptions::new()
-            .access_mode(DIR_ACCESS)
-            .share_mode(SHARE_ALL)
-            .custom_flags(flags)
-            .open(path)
-            .unwrap()
-    }
-
-    #[test]
-    fn windows_pinned_dir_rejects_reparse_points_and_os_errors() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (base, outside) = (tmp.path().join("base"), tmp.path().join("outside"));
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(base.join("plain"), b"ok").unwrap();
-        let junction = base.join("junc");
-        make_junction(tmp.path(), r"base\junc", "outside");
-
-        assert!(PinnedDir::open_existing(Path::new("bad\0path")).is_err());
-        assert!(PinnedDir::open_existing(&junction).is_err());
-
-        let root = PinnedDir::open_existing(&base).unwrap().unwrap();
-        assert!(root.open_child_dir("junc").is_err());
-        assert!(root.read_regular_file("junc").is_err());
-        assert!(root.lock_existing_regular_file("junc").is_err());
-        let bad_name = root.open_child_dir("bad*name").err().unwrap();
-        assert!(bad_name.to_string().contains("NtCreateFile failed"));
-
-        let entries = root.list_entries().unwrap();
-        assert!(entries
-            .iter()
-            .any(|e| e.name == "junc" && e.kind == PinnedEntryKind::Other));
-        drop(root);
-
-        let junc_handle = open_dir_handle(
-            &junction,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        );
-        assert!(ensure_non_reparse_regular_file(&junc_handle).is_err());
-        drop(junc_handle);
-
-        let dir_handle = open_dir_handle(&outside, FILE_FLAG_BACKUP_SEMANTICS);
-        assert!(ensure_non_reparse_regular_file(&dir_handle).is_err());
-        drop(dir_handle);
-
-        assert!(nt_open_result(0, null_mut()).is_err());
-        assert!(finish_dir_enum(Vec::new(), io::Error::from_raw_os_error(5)).is_err());
-        std::fs::remove_dir(&junction).unwrap();
-    }
-}
+#[path = "windows_tests.rs"]
+mod tests;
