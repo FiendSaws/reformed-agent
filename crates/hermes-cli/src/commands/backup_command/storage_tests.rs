@@ -131,6 +131,16 @@ fn detects_expired_temp_uploads_without_double_counting_totals() {
     );
     let text = format_report(&report);
     assert!(text.contains("Expired temp uploads (>3600s): 320 B (2 file(s))"));
+    assert!(is_temp_upload_entry("uploads"));
+    assert!(!is_temp_upload_entry("sessions"));
+    let mut exact_totals = WalkTotals::default();
+    let cutoff = now - Duration::from_secs(3600);
+    record_file(10, Some(cutoff), Some(cutoff), &mut exact_totals);
+    assert_eq!((exact_totals.files, exact_totals.bytes), (1, 10));
+    assert_eq!(
+        (exact_totals.expired_files, exact_totals.expired_bytes),
+        (0, 0)
+    );
 }
 
 #[test]

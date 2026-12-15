@@ -1,7 +1,14 @@
+use std::future::Future;
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
 use crate::tts_streaming::elevenlabs_stream::tests::FakeStreamingBackend;
+
+async fn within_500ms<T>(fut: impl Future<Output = T>, msg: &str) -> T {
+    tokio::time::timeout(std::time::Duration::from_millis(500), fut)
+        .await
+        .expect(msg)
+}
 
 struct TrackingPcmSink {
     chunks: Mutex<Vec<Bytes>>,
@@ -148,8 +155,12 @@ async fn cancel_between_sentences_flushes_pcm_sink_once_without_calling_finish()
         .expect("idle cancel must flush pcm sink without calling finish");
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
 
-    pipeline.cancel_and_flush().await.unwrap();
-    let outcome = pipeline.finish().await.unwrap();
+    within_500ms(pipeline.cancel_and_flush(), "idle cancel_and_flush")
+        .await
+        .unwrap();
+    let outcome = within_500ms(pipeline.finish(), "idle finish")
+        .await
+        .unwrap();
     assert!(outcome.stats.aborted);
     assert_eq!(outcome.stats.sentences_emitted, 1);
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
@@ -167,8 +178,17 @@ async fn cancel_in_text_only_pipeline_discards_queued_text() {
         .feed(TextDelta::chunk("queued text without pcm sink"))
         .await
         .unwrap();
-    pipeline.cancel_handle().cancel_and_flush().await.unwrap();
-    let outcome = pipeline.finish().await.unwrap();
+    within_500ms(
+        pipeline.cancel_handle().cancel_and_flush(),
+        "text-only cancel_and_flush",
+    )
+    .await
+    .unwrap();
+    assert!(pipeline.coord.sanitizer.lock().unwrap().flush().is_empty());
+    assert_eq!(pipeline.coord.buffer.lock().unwrap().pending_len(), 0);
+    let outcome = within_500ms(pipeline.finish(), "text-only finish")
+        .await
+        .unwrap();
     assert!(outcome.stats.aborted);
     assert_eq!(outcome.stats.sentences_emitted, 0);
     assert!(sink.snapshot().is_empty());
@@ -440,11 +460,13 @@ async fn cancel_and_flush_waits_for_active_audio_guard_before_flushing() {
     assert!(!flush_task.is_finished());
 
     drop(guard);
-    tokio::time::timeout(std::time::Duration::from_secs(2), flush_task)
-        .await
-        .expect("flush must unblock once active audio guard drops")
-        .unwrap()
-        .unwrap();
+    within_500ms(
+        flush_task,
+        "flush must unblock once active audio guard drops",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
 }
 

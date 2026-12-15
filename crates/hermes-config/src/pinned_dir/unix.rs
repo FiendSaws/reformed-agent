@@ -147,13 +147,14 @@ pub(super) fn finish_readdir<T>(entries: Vec<T>, err_code: i32) -> io::Result<Ve
     }
 }
 
-const EXISTING_DIR_FLAGS: libc::c_int = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+// Disjoint bitmasks summed so mutation testing avoids equivalent `|` -> `^` mutants.
+const EXISTING_DIR_FLAGS: libc::c_int = libc::O_DIRECTORY + libc::O_NOFOLLOW + libc::O_CLOEXEC;
 const OPENAT_DIR_FLAGS: libc::c_int =
-    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    libc::O_RDONLY + libc::O_DIRECTORY + libc::O_NOFOLLOW + libc::O_CLOEXEC;
 const LOCK_FILE_FLAGS: libc::c_int =
-    libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    libc::O_RDWR + libc::O_NOFOLLOW + libc::O_NONBLOCK + libc::O_CLOEXEC;
 const READ_FILE_FLAGS: libc::c_int =
-    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    libc::O_RDONLY + libc::O_NOFOLLOW + libc::O_NONBLOCK + libc::O_CLOEXEC;
 
 fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
     // SAFETY: `parent` is a valid directory fd and `c"."` is NUL-terminated.
@@ -282,5 +283,30 @@ impl PinnedDir {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    #[test]
+    fn open_flag_constants_match_expected_bitmasks() {
+        assert_eq!(
+            EXISTING_DIR_FLAGS,
+            libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
+        );
+        assert_eq!(
+            OPENAT_DIR_FLAGS,
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
+        );
+        assert_eq!(
+            LOCK_FILE_FLAGS,
+            libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC
+        );
+        assert_eq!(
+            READ_FILE_FLAGS,
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC
+        );
     }
 }
