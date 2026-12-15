@@ -66,10 +66,14 @@ const SLACK_EXT_TO_AUDIO_MIME: &[(&str, &str)] = &[
     (".flac", "audio/flac"),
 ];
 
-include!("slack/config_media.rs");
-include!("slack/socket_blocks.rs");
-include!("slack/adapter_impl.rs");
-include!("slack/trait_impls.rs");
-include!("slack/helpers.rs");
+mod config_media;
+pub use config_media::*;
+mod socket_blocks;
+pub use socket_blocks::*;
+mod adapter_impl;
+pub use adapter_impl::*;
+mod helpers;
+mod trait_impls;
+use helpers::*;
 #[cfg(test)]
 mod tests;

@@ -1,3 +1,5 @@
+use super::*;
+
 impl TelegramAdapter {
     /// Download a file from Telegram by file_id.
     /// Returns the URL from which the file can be downloaded.
@@ -117,7 +119,7 @@ impl TelegramAdapter {
             .filter(|e| !e.is_empty())
     }
 
-    fn extension_from_mime(mime: &str) -> Option<String> {
+    pub(in super::super) fn extension_from_mime(mime: &str) -> Option<String> {
         match mime {
             "application/pdf" => Some("pdf".to_string()),
             "text/markdown" => Some("md".to_string()),
@@ -137,5 +139,4 @@ impl TelegramAdapter {
             _ => None,
         }
     }
-
 }

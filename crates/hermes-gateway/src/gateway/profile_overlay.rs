@@ -1,3 +1,5 @@
+use super::*;
+
 fn gateway_profiles_dir() -> PathBuf {
     hermes_config::hermes_home().join("profiles")
 }
@@ -10,7 +12,7 @@ fn load_gateway_profile_aliases(profiles_dir: &Path) -> BTreeMap<String, String>
     serde_json::from_str::<BTreeMap<String, String>>(&raw).unwrap_or_default()
 }
 
-fn resolve_gateway_profile_name(
+pub(super) fn resolve_gateway_profile_name(
     requested: &str,
     aliases: &BTreeMap<String, String>,
 ) -> Result<String, String> {
@@ -58,7 +60,9 @@ fn yaml_string(map: &serde_yaml::Mapping, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn load_gateway_profile_overlay(requested: &str) -> Result<GatewayProfileOverlay, String> {
+pub(super) fn load_gateway_profile_overlay(
+    requested: &str,
+) -> Result<GatewayProfileOverlay, String> {
     let profiles_dir = gateway_profiles_dir();
     let aliases = load_gateway_profile_aliases(&profiles_dir);
     let name = resolve_gateway_profile_name(requested, &aliases)?;
@@ -98,7 +102,10 @@ fn load_gateway_profile_overlay(requested: &str) -> Result<GatewayProfileOverlay
     })
 }
 
-fn apply_gateway_profile_overlay(state: &mut SessionRuntimeState, overlay: &GatewayProfileOverlay) {
+pub(super) fn apply_gateway_profile_overlay(
+    state: &mut SessionRuntimeState,
+    overlay: &GatewayProfileOverlay,
+) {
     state.profile = Some(overlay.name.clone());
     if let Some(model) = &overlay.model {
         state.model = Some(model.clone());
@@ -114,7 +121,10 @@ fn apply_gateway_profile_overlay(state: &mut SessionRuntimeState, overlay: &Gate
     }
 }
 
-fn render_profile_overlay_reply(requested: &str, overlay: &GatewayProfileOverlay) -> String {
+pub(super) fn render_profile_overlay_reply(
+    requested: &str,
+    overlay: &GatewayProfileOverlay,
+) -> String {
     let mut applied = Vec::new();
     if let Some(model) = &overlay.model {
         applied.push(format!("model={model}"));

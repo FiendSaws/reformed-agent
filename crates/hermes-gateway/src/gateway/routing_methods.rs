@@ -1,5 +1,7 @@
+use super::*;
+
 impl Gateway {
-    async fn route_message_once_from_sender(
+    pub(super) async fn route_message_once_from_sender(
         &self,
         incoming: &IncomingMessage,
         sender: IncomingSender,
@@ -321,7 +323,11 @@ impl Gateway {
         })
     }
 
-    async fn warn_fail_closed_default_once(&self, platform: &str, policy: &PlatformAccessPolicy) {
+    pub(super) async fn warn_fail_closed_default_once(
+        &self,
+        platform: &str,
+        policy: &PlatformAccessPolicy,
+    ) {
         let Some(message) = policy.fail_closed_default_warning(platform) else {
             return;
         };
@@ -389,7 +395,7 @@ impl Gateway {
             .replace('-', "_")
     }
 
-    fn split_slash_command(input: &str) -> (String, String) {
+    pub(super) fn split_slash_command(input: &str) -> (String, String) {
         let trimmed = input.trim();
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let cmd = parts.next().unwrap_or(trimmed).to_string();
@@ -399,7 +405,7 @@ impl Gateway {
         (cmd, args)
     }
 
-    fn normalize_slash_command_text(input: &str) -> String {
+    pub(super) fn normalize_slash_command_text(input: &str) -> String {
         let (cmd, args) = Self::split_slash_command(input);
         if args.is_empty() {
             cmd
@@ -419,7 +425,7 @@ impl Gateway {
         normalized.replace('\u{2014}', "--")
     }
 
-    async fn apply_dm_decision(
+    pub(super) async fn apply_dm_decision(
         &self,
         incoming: &IncomingMessage,
         decision: DmDecision,
@@ -452,7 +458,7 @@ impl Gateway {
         Self::run_quick_exec_with_shell("sh", name, command, timeout_secs).await
     }
 
-    async fn run_quick_exec_with_shell(
+    pub(super) async fn run_quick_exec_with_shell(
         shell: &str,
         name: &str,
         command: &str,
@@ -494,7 +500,10 @@ impl Gateway {
         Ok("Quick command completed with no output.".to_string())
     }
 
-    async fn resolve_quick_command(&self, input: &str) -> Result<Option<String>, GatewayError> {
+    pub(super) async fn resolve_quick_command(
+        &self,
+        input: &str,
+    ) -> Result<Option<String>, GatewayError> {
         let (cmd, args) = Self::split_slash_command(input);
         let key = Self::quick_command_key(&cmd);
         let Some(quick) = self.config.quick_commands.get(&key).cloned() else {

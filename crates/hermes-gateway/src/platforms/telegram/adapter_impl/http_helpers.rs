@@ -1,10 +1,15 @@
+use super::*;
+
 impl TelegramAdapter {
     /// POST JSON to a Telegram API endpoint and deserialize the response.
     ///
     /// Detects HTTP 429 (rate limited) responses, extracts `retry_after`
     /// from the response body, sleeps, then retries up to
     /// `RATE_LIMIT_MAX_RETRIES` times.
-    fn telegram_response_error<T>(method: &str, response: &TelegramResponse<T>) -> GatewayError {
+    pub(in super::super) fn telegram_response_error<T>(
+        method: &str,
+        response: &TelegramResponse<T>,
+    ) -> GatewayError {
         if let Some(retry_after_secs) = response
             .parameters
             .as_ref()
@@ -23,13 +28,13 @@ impl TelegramAdapter {
         )
     }
 
-    fn retry_after_from_telegram_body(text: &str) -> Option<u64> {
+    pub(in super::super) fn retry_after_from_telegram_body(text: &str) -> Option<u64> {
         serde_json::from_str::<serde_json::Value>(text)
             .ok()
             .and_then(|value| value.get("parameters")?.get("retry_after")?.as_u64())
     }
 
-    async fn post_json<T: serde::de::DeserializeOwned>(
+    pub(in super::super) async fn post_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         body: &serde_json::Value,
@@ -37,7 +42,7 @@ impl TelegramAdapter {
         self.post_json_with_request_timeout(url, body, None).await
     }
 
-    async fn post_json_with_request_timeout<T: serde::de::DeserializeOwned>(
+    pub(in super::super) async fn post_json_with_request_timeout<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         body: &serde_json::Value,
@@ -103,7 +108,10 @@ impl TelegramAdapter {
     }
 
     /// Resolve a `ParseMode` to the Telegram API string.
-    fn resolve_parse_mode(&self, parse_mode: Option<ParseMode>) -> Option<&'static str> {
+    pub(in super::super) fn resolve_parse_mode(
+        &self,
+        parse_mode: Option<ParseMode>,
+    ) -> Option<&'static str> {
         match parse_mode {
             Some(ParseMode::Markdown) => Some("MarkdownV2"),
             Some(ParseMode::Html) => Some("HTML"),
@@ -120,7 +128,7 @@ impl TelegramAdapter {
     }
 
     /// Determine the appropriate send method for a file based on extension.
-    fn media_method_for_extension(ext: &str) -> (&'static str, &'static str) {
+    pub(in super::super) fn media_method_for_extension(ext: &str) -> (&'static str, &'static str) {
         match ext {
             "jpg" | "jpeg" | "png" | "webp" => ("sendPhoto", "photo"),
             "gif" => ("sendAnimation", "animation"),

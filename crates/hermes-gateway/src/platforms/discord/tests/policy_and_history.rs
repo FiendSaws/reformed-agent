@@ -2,7 +2,7 @@ use super::*;
 
 // -- existing tests (preserved) -----------------------------------------
 
-fn test_config() -> DiscordConfig {
+pub(super) fn test_config() -> DiscordConfig {
     DiscordConfig {
         token: "test-token".into(),
         application_id: None,

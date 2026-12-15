@@ -1,12 +1,14 @@
+use super::*;
+
 impl TelegramAdapter {
-    fn rich_send_is_disabled(&self) -> bool {
+    pub(in super::super) fn rich_send_is_disabled(&self) -> bool {
         self.rich_send_disabled
             .lock()
             .map(|guard| *guard)
             .unwrap_or(true)
     }
 
-    fn latch_rich_send_disabled(&self) {
+    pub(in super::super) fn latch_rich_send_disabled(&self) {
         if let Ok(mut disabled) = self.rich_send_disabled.lock() {
             *disabled = true;
         }
@@ -16,7 +18,7 @@ impl TelegramAdapter {
         content.chars().count() <= RICH_MESSAGE_MAX_CHARS
     }
 
-    fn has_telegram_desktop_details_math_crash_shape(content: &str) -> bool {
+    pub(in super::super) fn has_telegram_desktop_details_math_crash_shape(content: &str) -> bool {
         if content.trim().is_empty() || !content.to_ascii_lowercase().contains("<details") {
             return false;
         }
@@ -38,7 +40,7 @@ impl TelegramAdapter {
         found
     }
 
-    fn has_telegram_desktop_cjk_rich_garble_shape(content: &str) -> bool {
+    pub(in super::super) fn has_telegram_desktop_cjk_rich_garble_shape(content: &str) -> bool {
         content.chars().any(|ch| {
             matches!(
                 ch,
@@ -52,7 +54,7 @@ impl TelegramAdapter {
         })
     }
 
-    fn needs_rich_rendering(content: &str) -> bool {
+    pub(in super::super) fn needs_rich_rendering(content: &str) -> bool {
         if content.trim().is_empty() {
             return false;
         }
@@ -79,7 +81,7 @@ impl TelegramAdapter {
         content.contains("$$")
     }
 
-    fn content_is_pipe_table_primary(content: &str) -> bool {
+    pub(in super::super) fn content_is_pipe_table_primary(content: &str) -> bool {
         if content.trim().is_empty()
             || !content
                 .lines()
@@ -119,7 +121,7 @@ impl TelegramAdapter {
             })
     }
 
-    fn rich_eligible_text(&self, text: &str) -> bool {
+    pub(in super::super) fn rich_eligible_text(&self, text: &str) -> bool {
         (self.config.rich_messages || Self::content_is_pipe_table_primary(text))
             && !self.rich_send_is_disabled()
             && !text.trim().is_empty()
@@ -129,7 +131,7 @@ impl TelegramAdapter {
             && !Self::has_telegram_desktop_cjk_rich_garble_shape(text)
     }
 
-    fn should_attempt_rich_text(
+    pub(in super::super) fn should_attempt_rich_text(
         &self,
         text: &str,
         keyboard: Option<&InlineKeyboardMarkup>,
@@ -137,7 +139,7 @@ impl TelegramAdapter {
         keyboard.is_none() && self.rich_eligible_text(text)
     }
 
-    fn rich_message_body(
+    pub(in super::super) fn rich_message_body(
         &self,
         chat_id: &str,
         text: &str,
@@ -163,7 +165,7 @@ impl TelegramAdapter {
         body
     }
 
-    fn rich_edit_body(
+    pub(in super::super) fn rich_edit_body(
         &self,
         chat_id: &str,
         message_id: &str,
@@ -237,7 +239,7 @@ impl TelegramAdapter {
         protected
     }
 
-    fn rich_normalize_linebreaks(text: &str) -> String {
+    pub(in super::super) fn rich_normalize_linebreaks(text: &str) -> String {
         if text.is_empty() || !text.contains('\n') {
             return text.to_string();
         }
@@ -300,7 +302,7 @@ impl TelegramAdapter {
         }
     }
 
-    fn flatten_rich_blocks(blocks: &serde_json::Value) -> String {
+    pub(in super::super) fn flatten_rich_blocks(blocks: &serde_json::Value) -> String {
         let Some(blocks) = blocks.as_array() else {
             return String::new();
         };
@@ -349,7 +351,9 @@ impl TelegramAdapter {
             .join("\n")
     }
 
-    fn extract_rich_reply_text(reply_to_message: &TelegramMessage) -> Option<String> {
+    pub(in super::super) fn extract_rich_reply_text(
+        reply_to_message: &TelegramMessage,
+    ) -> Option<String> {
         let text = reply_to_message
             .rich_message
             .as_ref()
@@ -360,7 +364,7 @@ impl TelegramAdapter {
         (!text.is_empty()).then(|| text.to_string())
     }
 
-    fn rich_capability_error(err: &GatewayError) -> bool {
+    pub(in super::super) fn rich_capability_error(err: &GatewayError) -> bool {
         let message = match err {
             GatewayError::SendFailed(message)
             | GatewayError::Platform(message)
@@ -373,7 +377,7 @@ impl TelegramAdapter {
                 && (message.contains("not found") || message.contains("does not exist")))
     }
 
-    fn rich_fallback_error(err: &GatewayError) -> bool {
+    pub(in super::super) fn rich_fallback_error(err: &GatewayError) -> bool {
         let message = match err {
             GatewayError::SendFailed(message)
             | GatewayError::Platform(message)
@@ -388,7 +392,7 @@ impl TelegramAdapter {
                 && (message.contains("not found") || message.contains("does not exist")))
     }
 
-    fn rich_not_modified_error(err: &GatewayError) -> bool {
+    pub(in super::super) fn rich_not_modified_error(err: &GatewayError) -> bool {
         match err {
             GatewayError::SendFailed(message)
             | GatewayError::Platform(message)

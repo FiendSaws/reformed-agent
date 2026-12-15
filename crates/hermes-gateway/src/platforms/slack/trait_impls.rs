@@ -1,3 +1,5 @@
+use super::*;
+
 #[async_trait]
 impl ChannelDirectoryProvider for SlackAdapter {
     fn platform_name(&self) -> &str {

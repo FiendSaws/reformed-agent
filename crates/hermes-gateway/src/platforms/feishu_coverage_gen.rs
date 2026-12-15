@@ -272,4 +272,5 @@ async fn tenant_token_cached_and_invalidated() {
     }
 }
 
-include!("feishu_part2_coverage_gen.rs");
+#[path = "feishu_part2_coverage_gen.rs"]
+mod feishu_part2_coverage_gen;

@@ -882,7 +882,9 @@ impl TelegramMultipartRequest<'_> {
     }
 }
 
-include!("telegram/adapter_impl.rs");
+mod adapter_impl;
+#[cfg(test)]
+use adapter_impl::*;
 
 #[path = "telegram/gateway_polling.rs"]
 mod gateway_polling;

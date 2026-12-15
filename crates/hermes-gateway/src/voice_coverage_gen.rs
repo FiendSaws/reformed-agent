@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_child::run_isolated_in_module;
 use std::sync::{Mutex as StdMutex, MutexGuard, OnceLock};
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -73,7 +74,10 @@ fn full_duplex() -> VoiceConfig {
 
 #[test]
 fn response_format_depends_on_provider_and_model() {
-    if run_isolated("response_format_depends_on_provider_and_model") {
+    if run_isolated_in_module(
+        module_path!(),
+        "response_format_depends_on_provider_and_model",
+    ) {
         return;
     }
 
@@ -101,7 +105,10 @@ fn response_format_depends_on_provider_and_model() {
 
 #[test]
 fn normalize_model_covers_mistral_openai_and_groq_defaults() {
-    if run_isolated("normalize_model_covers_mistral_openai_and_groq_defaults") {
+    if run_isolated_in_module(
+        module_path!(),
+        "normalize_model_covers_mistral_openai_and_groq_defaults",
+    ) {
         return;
     }
 
@@ -135,7 +142,10 @@ fn normalize_model_covers_mistral_openai_and_groq_defaults() {
 
 #[test]
 fn configured_model_for_mistral_and_openai_falls_back_to_defaults() {
-    if run_isolated("configured_model_for_mistral_and_openai_falls_back_to_defaults") {
+    if run_isolated_in_module(
+        module_path!(),
+        "configured_model_for_mistral_and_openai_falls_back_to_defaults",
+    ) {
         return;
     }
 
@@ -151,7 +161,7 @@ fn configured_model_for_mistral_and_openai_falls_back_to_defaults() {
 
 #[test]
 fn toggle_from_listen_only_disables() {
-    if run_isolated("toggle_from_listen_only_disables") {
+    if run_isolated_in_module(module_path!(), "toggle_from_listen_only_disables") {
         return;
     }
 
@@ -166,7 +176,10 @@ fn toggle_from_listen_only_disables() {
 
 #[test]
 fn normalize_identifier_rejects_empty_and_too_long() {
-    if run_isolated("normalize_identifier_rejects_empty_and_too_long") {
+    if run_isolated_in_module(
+        module_path!(),
+        "normalize_identifier_rejects_empty_and_too_long",
+    ) {
         return;
     }
 
@@ -185,7 +198,7 @@ fn normalize_identifier_rejects_empty_and_too_long() {
 
 #[test]
 fn mixer_queries_without_active_mixer() {
-    if run_isolated("mixer_queries_without_active_mixer") {
+    if run_isolated_in_module(module_path!(), "mixer_queries_without_active_mixer") {
         return;
     }
 
@@ -202,7 +215,7 @@ fn mixer_queries_without_active_mixer() {
 
 #[test]
 fn vad_short_and_odd_length_inputs() {
-    if run_isolated("vad_short_and_odd_length_inputs") {
+    if run_isolated_in_module(module_path!(), "vad_short_and_odd_length_inputs") {
         return;
     }
 
@@ -214,7 +227,7 @@ fn vad_short_and_odd_length_inputs() {
 
 #[tokio::test]
 async fn leave_reports_unknown_platform_and_channel() {
-    if run_isolated("leave_reports_unknown_platform_and_channel") {
+    if run_isolated_in_module(module_path!(), "leave_reports_unknown_platform_and_channel") {
         return;
     }
 
@@ -234,7 +247,7 @@ async fn leave_reports_unknown_platform_and_channel() {
 
 #[tokio::test]
 async fn ack_phrase_none_when_all_phrases_blank() {
-    if run_isolated("ack_phrase_none_when_all_phrases_blank") {
+    if run_isolated_in_module(module_path!(), "ack_phrase_none_when_all_phrases_blank") {
         return;
     }
 
@@ -250,7 +263,7 @@ async fn ack_phrase_none_when_all_phrases_blank() {
 
 #[tokio::test]
 async fn poisoned_cursor_returns_first_phrase() {
-    if run_isolated("poisoned_cursor_returns_first_phrase") {
+    if run_isolated_in_module(module_path!(), "poisoned_cursor_returns_first_phrase") {
         return;
     }
 
@@ -273,7 +286,7 @@ async fn poisoned_cursor_returns_first_phrase() {
 
 #[tokio::test]
 async fn poisoned_mixer_lock_is_handled_gracefully() {
-    if run_isolated("poisoned_mixer_lock_is_handled_gracefully") {
+    if run_isolated_in_module(module_path!(), "poisoned_mixer_lock_is_handled_gracefully") {
         return;
     }
 
@@ -294,7 +307,7 @@ async fn poisoned_mixer_lock_is_handled_gracefully() {
 
 #[tokio::test]
 async fn poisoned_join_lock_is_handled_gracefully() {
-    if run_isolated("poisoned_join_lock_is_handled_gracefully") {
+    if run_isolated_in_module(module_path!(), "poisoned_join_lock_is_handled_gracefully") {
         return;
     }
 
@@ -310,7 +323,10 @@ async fn poisoned_join_lock_is_handled_gracefully() {
 
 #[tokio::test]
 async fn voice_input_empty_and_vad_silence_return_empty() {
-    if run_isolated("voice_input_empty_and_vad_silence_return_empty") {
+    if run_isolated_in_module(
+        module_path!(),
+        "voice_input_empty_and_vad_silence_return_empty",
+    ) {
         return;
     }
 
@@ -326,4 +342,5 @@ async fn voice_input_empty_and_vad_silence_return_empty() {
     );
 }
 
-include!("voice_part2_coverage_gen.rs");
+#[path = "voice_part2_coverage_gen.rs"]
+mod voice_part2_coverage_gen;

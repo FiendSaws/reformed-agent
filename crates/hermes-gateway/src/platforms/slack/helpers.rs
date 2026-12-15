@@ -2,7 +2,9 @@
 // Utility functions
 // ---------------------------------------------------------------------------
 
-fn reactions_toggle_enabled(raw: Option<&str>, default_enabled: bool) -> bool {
+use super::*;
+
+pub(super) fn reactions_toggle_enabled(raw: Option<&str>, default_enabled: bool) -> bool {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
             let lowered = value.to_ascii_lowercase();
@@ -12,7 +14,7 @@ fn reactions_toggle_enabled(raw: Option<&str>, default_enabled: bool) -> bool {
     }
 }
 
-fn slack_event_is_dm(envelope: &SocketModeEnvelope, channel_id: &str) -> bool {
+pub(super) fn slack_event_is_dm(envelope: &SocketModeEnvelope, channel_id: &str) -> bool {
     let channel_type = envelope
         .payload
         .as_ref()
@@ -23,7 +25,7 @@ fn slack_event_is_dm(envelope: &SocketModeEnvelope, channel_id: &str) -> bool {
     matches!(channel_type, "im" | "mpim") || channel_id.starts_with('D')
 }
 
-fn slack_value_string(value: &serde_json::Value, key: &str) -> Option<String> {
+pub(super) fn slack_value_string(value: &serde_json::Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(|v| v.as_str())
@@ -32,7 +34,7 @@ fn slack_value_string(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn parse_slack_scope_header(raw: &str) -> BTreeSet<String> {
+pub(super) fn parse_slack_scope_header(raw: &str) -> BTreeSet<String> {
     raw.split(',')
         .map(str::trim)
         .filter(|scope| !scope.is_empty())
@@ -40,7 +42,7 @@ fn parse_slack_scope_header(raw: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn slack_mime_key(raw: &str) -> String {
+pub(super) fn slack_mime_key(raw: &str) -> String {
     raw.split(';')
         .next()
         .unwrap_or("")
@@ -59,7 +61,7 @@ fn slack_stt_extension_supported(ext: &str) -> bool {
     SLACK_STT_SUPPORTED_EXTS.contains(&ext)
 }
 
-fn resolve_slack_audio_ext(file_name: Option<&str>, mimetype: Option<&str>) -> String {
+pub(super) fn resolve_slack_audio_ext(file_name: Option<&str>, mimetype: Option<&str>) -> String {
     if let Some(ext) = file_name
         .map(str::trim)
         .filter(|name| !name.is_empty())
@@ -80,14 +82,14 @@ fn resolve_slack_audio_ext(file_name: Option<&str>, mimetype: Option<&str>) -> S
     ".m4a".to_string()
 }
 
-fn slack_audio_mime_for_ext(ext: &str) -> &'static str {
+pub(super) fn slack_audio_mime_for_ext(ext: &str) -> &'static str {
     SLACK_EXT_TO_AUDIO_MIME
         .iter()
         .find_map(|(known, mime)| (*known == ext).then_some(*mime))
         .unwrap_or("audio/mp4")
 }
 
-fn slack_file_is_voice_clip(name: Option<&str>, subtype: Option<&str>) -> bool {
+pub(super) fn slack_file_is_voice_clip(name: Option<&str>, subtype: Option<&str>) -> bool {
     if subtype
         .map(str::trim)
         .map(|s| s.eq_ignore_ascii_case("slack_audio"))
@@ -102,7 +104,7 @@ fn slack_file_is_voice_clip(name: Option<&str>, subtype: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
-fn slack_media_kind(
+pub(super) fn slack_media_kind(
     name: Option<&str>,
     mimetype: Option<&str>,
     subtype: Option<&str>,
@@ -153,7 +155,7 @@ fn slack_media_kind(
     SlackMediaKind::Unsupported
 }
 
-fn parse_slack_media_files(event: &serde_json::Value) -> Vec<SlackMediaFile> {
+pub(super) fn parse_slack_media_files(event: &serde_json::Value) -> Vec<SlackMediaFile> {
     event
         .get("files")
         .and_then(|files| files.as_array())
@@ -166,7 +168,7 @@ fn parse_slack_media_files(event: &serde_json::Value) -> Vec<SlackMediaFile> {
         .unwrap_or_default()
 }
 
-fn parse_slack_mention_pattern_values(raw: &str) -> Vec<String> {
+pub(super) fn parse_slack_mention_pattern_values(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -221,7 +223,7 @@ fn slack_mention_pattern_sources(configured: &[String]) -> Vec<String> {
     patterns
 }
 
-fn compile_slack_mention_patterns(configured: &[String]) -> Vec<Regex> {
+pub(super) fn compile_slack_mention_patterns(configured: &[String]) -> Vec<Regex> {
     slack_mention_pattern_sources(configured)
         .into_iter()
         .filter_map(
@@ -236,7 +238,7 @@ fn compile_slack_mention_patterns(configured: &[String]) -> Vec<Regex> {
         .collect()
 }
 
-fn slack_message_matches_mention_patterns(text: &str, configured: &[String]) -> bool {
+pub(super) fn slack_message_matches_mention_patterns(text: &str, configured: &[String]) -> bool {
     if text.trim().is_empty() {
         return false;
     }
@@ -245,7 +247,7 @@ fn slack_message_matches_mention_patterns(text: &str, configured: &[String]) -> 
         .any(|pattern| pattern.is_match(text))
 }
 
-fn slack_message_is_addressed(
+pub(super) fn slack_message_is_addressed(
     text: &str,
     bot_user_id: Option<&str>,
     mention_patterns: &[String],
@@ -259,7 +261,7 @@ fn slack_message_is_addressed(
 }
 
 /// Split a message into chunks that fit within the given max length.
-fn split_message(text: &str, max_len: usize) -> Vec<String> {
+pub(super) fn split_message(text: &str, max_len: usize) -> Vec<String> {
     if text.len() <= max_len {
         return vec![text.to_string()];
     }
@@ -292,7 +294,10 @@ fn split_message(text: &str, max_len: usize) -> Vec<String> {
     chunks
 }
 
-fn slack_image_url_blocks(image_url: &str, caption: Option<&str>) -> (serde_json::Value, String) {
+pub(super) fn slack_image_url_blocks(
+    image_url: &str,
+    caption: Option<&str>,
+) -> (serde_json::Value, String) {
     let caption = caption.map(str::trim).filter(|s| !s.is_empty());
     let mut blocks = Vec::new();
 

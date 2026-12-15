@@ -1,6 +1,8 @@
+use super::*;
+
 #[tokio::test]
 async fn voice_output_blank_text_returns_empty() {
-    if run_isolated("voice_output_blank_text_returns_empty") {
+    if run_isolated_in_module(module_path!(), "voice_output_blank_text_returns_empty") {
         return;
     }
 
@@ -14,7 +16,10 @@ async fn voice_output_blank_text_returns_empty() {
 
 #[test]
 fn deepgram_validates_key_format_and_model_before_request() {
-    if run_isolated("deepgram_validates_key_format_and_model_before_request") {
+    if run_isolated_in_module(
+        module_path!(),
+        "deepgram_validates_key_format_and_model_before_request",
+    ) {
         return;
     }
 
@@ -45,7 +50,10 @@ fn deepgram_validates_key_format_and_model_before_request() {
 
 #[test]
 fn elevenlabs_validates_key_voice_and_model_before_request() {
-    if run_isolated("elevenlabs_validates_key_voice_and_model_before_request") {
+    if run_isolated_in_module(
+        module_path!(),
+        "elevenlabs_validates_key_voice_and_model_before_request",
+    ) {
         return;
     }
 
@@ -85,7 +93,10 @@ fn elevenlabs_validates_key_voice_and_model_before_request() {
 
 #[tokio::test]
 async fn multipart_text_response_is_trimmed_and_sends_language() {
-    if run_isolated("multipart_text_response_is_trimmed_and_sends_language") {
+    if run_isolated_in_module(
+        module_path!(),
+        "multipart_text_response_is_trimmed_and_sends_language",
+    ) {
         return;
     }
 
@@ -121,7 +132,7 @@ async fn multipart_text_response_is_trimmed_and_sends_language() {
 
 #[tokio::test]
 async fn multipart_json_response_and_errors() {
-    if run_isolated("multipart_json_response_and_errors") {
+    if run_isolated_in_module(module_path!(), "multipart_json_response_and_errors") {
         return;
     }
 
@@ -178,7 +189,10 @@ async fn multipart_json_response_and_errors() {
 
 #[tokio::test]
 async fn custom_stt_handles_json_plain_and_error_responses() {
-    if run_isolated("custom_stt_handles_json_plain_and_error_responses") {
+    if run_isolated_in_module(
+        module_path!(),
+        "custom_stt_handles_json_plain_and_error_responses",
+    ) {
         return;
     }
 
@@ -247,7 +261,10 @@ async fn custom_stt_handles_json_plain_and_error_responses() {
 
 #[tokio::test]
 async fn custom_tts_returns_bytes_and_reports_errors() {
-    if run_isolated("custom_tts_returns_bytes_and_reports_errors") {
+    if run_isolated_in_module(
+        module_path!(),
+        "custom_tts_returns_bytes_and_reports_errors",
+    ) {
         return;
     }
 
@@ -287,8 +304,4 @@ async fn custom_tts_returns_bytes_and_reports_errors() {
     });
     let err = fail_mgr.handle_voice_output("hi", None).await.unwrap_err();
     assert!(err.to_string().contains("Custom TTS error: nope"));
-}
-
-fn run_isolated(test: &str) -> bool {
-    crate::test_child::run_isolated_in_module(module_path!(), test)
 }

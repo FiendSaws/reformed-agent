@@ -1,4 +1,6 @@
-fn make_chat(id: i64, chat_type: &str) -> Chat {
+use super::*;
+
+pub(super) fn make_chat(id: i64, chat_type: &str) -> Chat {
     Chat {
         id,
         chat_type: chat_type.into(),
@@ -7,7 +9,7 @@ fn make_chat(id: i64, chat_type: &str) -> Chat {
     }
 }
 
-fn make_user(id: i64, username: Option<&str>) -> User {
+pub(super) fn make_user(id: i64, username: Option<&str>) -> User {
     User {
         id,
         first_name: Some("Test".into()),
@@ -16,7 +18,12 @@ fn make_user(id: i64, username: Option<&str>) -> User {
     }
 }
 
-fn make_text_message(msg_id: i64, chat: Chat, user: User, text: &str) -> TelegramMessage {
+pub(super) fn make_text_message(
+    msg_id: i64,
+    chat: Chat,
+    user: User,
+    text: &str,
+) -> TelegramMessage {
     TelegramMessage {
         message_id: msg_id,
         chat,
@@ -363,7 +370,7 @@ fn parse_update_with_reply_and_thread() {
         message_id: 10,
         chat: make_chat(100, "supergroup"),
         from: Some(make_user(50, None)),
-            sender_chat: None,
+        sender_chat: None,
         text: Some("original".into()),
         voice: None,
         photo: None,
@@ -416,7 +423,7 @@ fn parse_update_text_reply_to_photo_exposes_replied_media() {
         message_id: 51,
         chat: make_chat(100, "supergroup"),
         from: Some(make_user(50, None)),
-            sender_chat: None,
+        sender_chat: None,
         text: None,
         voice: None,
         photo: Some(vec![PhotoSize {
@@ -474,7 +481,7 @@ fn parse_update_current_media_does_not_merge_replied_media() {
         message_id: 53,
         chat: make_chat(100, "supergroup"),
         from: Some(make_user(50, None)),
-            sender_chat: None,
+        sender_chat: None,
         text: None,
         voice: Some(Voice {
             file_id: "replied-voice".into(),
@@ -536,7 +543,7 @@ fn parse_update_text_reply_ignores_oversized_replied_document() {
         message_id: 52,
         chat: make_chat(100, "supergroup"),
         from: Some(make_user(50, None)),
-            sender_chat: None,
+        sender_chat: None,
         text: None,
         voice: None,
         photo: None,
@@ -635,7 +642,7 @@ fn parse_update_text_reply_ignores_oversized_replied_video() {
         message_id: 60,
         chat: make_chat(100, "supergroup"),
         from: Some(make_user(50, None)),
-            sender_chat: None,
+        sender_chat: None,
         text: None,
         voice: None,
         photo: None,
@@ -1214,12 +1221,10 @@ async fn telegram_polling_conflict_marks_adapter_unhealthy_immediately() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/botfake_token_12345/getUpdates"))
-        .respond_with(
-            ResponseTemplate::new(409).set_body_json(serde_json::json!({
-                "ok": false,
-                "description": "Conflict: terminated by other getUpdates request"
-            })),
-        )
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "ok": false,
+            "description": "Conflict: terminated by other getUpdates request"
+        })))
         .expect(1)
         .mount(&server)
         .await;

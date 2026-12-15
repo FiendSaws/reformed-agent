@@ -1,3 +1,5 @@
+use super::*;
+
 /// Configuration for the Discord adapter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscordConfig {
@@ -45,20 +47,20 @@ pub struct DiscordConfig {
     pub channel_skill_bindings: Vec<DiscordChannelSkillBinding>,
 }
 
-fn default_intents() -> u64 {
+pub(super) fn default_intents() -> u64 {
     // GUILDS (1<<0) | GUILD_MESSAGES (1<<9) | MESSAGE_CONTENT (1<<15)
     (1 << 0) | (1 << 9) | (1 << 15)
 }
 
-fn default_reply_to_mode() -> String {
+pub(super) fn default_reply_to_mode() -> String {
     "first".to_string()
 }
 
-fn default_liveness_interval_seconds() -> f64 {
+pub(super) fn default_liveness_interval_seconds() -> f64 {
     60.0
 }
 
-fn default_liveness_failure_threshold() -> u32 {
+pub(super) fn default_liveness_failure_threshold() -> u32 {
     3
 }
 
@@ -141,7 +143,7 @@ impl DiscordSendMetadata {
     }
 }
 
-fn target_channel_id_for_metadata<'a>(
+pub(super) fn target_channel_id_for_metadata<'a>(
     channel_id: &'a str,
     metadata: Option<&'a DiscordSendMetadata>,
 ) -> &'a str {
@@ -150,17 +152,21 @@ fn target_channel_id_for_metadata<'a>(
         .unwrap_or(channel_id)
 }
 
-fn reply_to_message_id_for_metadata(metadata: Option<&DiscordSendMetadata>) -> Option<&str> {
+pub(super) fn reply_to_message_id_for_metadata(
+    metadata: Option<&DiscordSendMetadata>,
+) -> Option<&str> {
     metadata.and_then(DiscordSendMetadata::reply_to_message_id)
 }
 
-fn metadata_marks_non_conversational(metadata: Option<&DiscordSendMetadata>) -> bool {
+pub(super) fn metadata_marks_non_conversational(metadata: Option<&DiscordSendMetadata>) -> bool {
     metadata
         .map(DiscordSendMetadata::marks_non_conversational)
         .unwrap_or(false)
 }
 
-fn discord_metadata_from_send_options(options: &SendMessageOptions) -> Option<DiscordSendMetadata> {
+pub(super) fn discord_metadata_from_send_options(
+    options: &SendMessageOptions,
+) -> Option<DiscordSendMetadata> {
     if options.thread_id.is_none() && !options.non_conversational {
         return None;
     }
@@ -197,11 +203,12 @@ impl DiscordReplyToMode {
     }
 }
 
-const DISCORD_ALLOW_MENTION_EVERYONE_ENV: &str = "DISCORD_ALLOW_MENTION_EVERYONE";
-const DISCORD_ALLOW_MENTION_ROLES_ENV: &str = "DISCORD_ALLOW_MENTION_ROLES";
-const DISCORD_ALLOW_MENTION_USERS_ENV: &str = "DISCORD_ALLOW_MENTION_USERS";
-const DISCORD_ALLOW_MENTION_REPLIED_USER_ENV: &str = "DISCORD_ALLOW_MENTION_REPLIED_USER";
-const DISCORD_ALLOW_BOTS_ENV: &str = "DISCORD_ALLOW_BOTS";
+pub(super) const DISCORD_ALLOW_MENTION_EVERYONE_ENV: &str = "DISCORD_ALLOW_MENTION_EVERYONE";
+pub(super) const DISCORD_ALLOW_MENTION_ROLES_ENV: &str = "DISCORD_ALLOW_MENTION_ROLES";
+pub(super) const DISCORD_ALLOW_MENTION_USERS_ENV: &str = "DISCORD_ALLOW_MENTION_USERS";
+pub(super) const DISCORD_ALLOW_MENTION_REPLIED_USER_ENV: &str =
+    "DISCORD_ALLOW_MENTION_REPLIED_USER";
+pub(super) const DISCORD_ALLOW_BOTS_ENV: &str = "DISCORD_ALLOW_BOTS";
 
 /// Discord REST `allowed_mentions` payload.
 ///
@@ -233,7 +240,7 @@ impl DiscordAllowedMentions {
     }
 }
 
-fn parse_allowed_mention_bool(raw: &str, default: bool) -> bool {
+pub(super) fn parse_allowed_mention_bool(raw: &str, default: bool) -> bool {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => true,
         "false" | "0" | "no" | "off" => false,
@@ -242,7 +249,7 @@ fn parse_allowed_mention_bool(raw: &str, default: bool) -> bool {
     }
 }
 
-fn discord_allowed_mentions_from_lookup<F>(mut lookup: F) -> DiscordAllowedMentions
+pub(super) fn discord_allowed_mentions_from_lookup<F>(mut lookup: F) -> DiscordAllowedMentions
 where
     F: FnMut(&str) -> Option<String>,
 {
@@ -262,11 +269,11 @@ where
     DiscordAllowedMentions::from_flags(allow_everyone, allow_roles, allow_users, allow_replied_user)
 }
 
-fn default_discord_allowed_mentions() -> DiscordAllowedMentions {
+pub(super) fn default_discord_allowed_mentions() -> DiscordAllowedMentions {
     discord_allowed_mentions_from_lookup(|name| std::env::var(name).ok())
 }
 
-fn with_allowed_mentions(
+pub(super) fn with_allowed_mentions(
     mut body: serde_json::Value,
     allowed_mentions: DiscordAllowedMentions,
 ) -> serde_json::Value {
@@ -275,7 +282,7 @@ fn with_allowed_mentions(
     body
 }
 
-fn with_default_allowed_mentions(body: serde_json::Value) -> serde_json::Value {
+pub(super) fn with_default_allowed_mentions(body: serde_json::Value) -> serde_json::Value {
     with_allowed_mentions(body, default_discord_allowed_mentions())
 }
 
@@ -290,7 +297,7 @@ fn with_reply_reference(mut body: serde_json::Value, message_id: &str) -> serde_
     body
 }
 
-fn discord_message_body(
+pub(super) fn discord_message_body(
     content: &str,
     reply_to_message_id: Option<&str>,
     allowed_mentions: DiscordAllowedMentions,
@@ -302,7 +309,7 @@ fn discord_message_body(
     }
 }
 
-fn format_discord_outgoing_content(content: &str) -> String {
+pub(super) fn format_discord_outgoing_content(content: &str) -> String {
     if !content.contains('|') || !content.contains('-') {
         return content.to_string();
     }
@@ -361,7 +368,7 @@ fn split_markdown_table_row(line: &str) -> Vec<String> {
         .collect()
 }
 
-fn looks_like_markdown_table_separator(line: &str) -> bool {
+pub(super) fn looks_like_markdown_table_separator(line: &str) -> bool {
     let trimmed = line.trim().trim_start_matches('|').trim_end_matches('|');
     if !trimmed.contains('|') {
         return false;
@@ -376,7 +383,7 @@ fn looks_like_markdown_table_separator(line: &str) -> bool {
         })
 }
 
-fn render_markdown_table_as_discord_bullets(table_block: &[&str]) -> String {
+pub(super) fn render_markdown_table_as_discord_bullets(table_block: &[&str]) -> String {
     if table_block.len() < 3 {
         return table_block.join("\n");
     }
@@ -426,18 +433,18 @@ fn render_markdown_table_as_discord_bullets(table_block: &[&str]) -> String {
     rendered_groups.join("\n\n")
 }
 
-fn truncate_discord_content(content: &str, max_chars: usize) -> String {
+pub(super) fn truncate_discord_content(content: &str, max_chars: usize) -> String {
     if content.chars().count() <= max_chars {
         return content.to_string();
     }
     content.chars().take(max_chars).collect()
 }
 
-fn discord_utf16_len(content: &str) -> usize {
+pub(super) fn discord_utf16_len(content: &str) -> usize {
     content.encode_utf16().count()
 }
 
-fn truncate_discord_utf16_units(content: &str, max_units: usize) -> String {
+pub(super) fn truncate_discord_utf16_units(content: &str, max_units: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
     for ch in content.chars() {
@@ -451,7 +458,11 @@ fn truncate_discord_utf16_units(content: &str, max_units: usize) -> String {
     out
 }
 
-fn truncate_discord_utf16_with_suffix(content: &str, max_units: usize, suffix: &str) -> String {
+pub(super) fn truncate_discord_utf16_with_suffix(
+    content: &str,
+    max_units: usize,
+    suffix: &str,
+) -> String {
     if discord_utf16_len(content) <= max_units {
         return content.to_string();
     }
@@ -467,14 +478,14 @@ fn truncate_discord_utf16_with_suffix(content: &str, max_units: usize, suffix: &
     out
 }
 
-fn discord_reply_reference_error_allows_retry(raw_error: &str) -> bool {
+pub(super) fn discord_reply_reference_error_allows_retry(raw_error: &str) -> bool {
     let normalized = raw_error.to_ascii_lowercase();
     normalized.contains("cannot reply to a system message")
         || normalized.contains("unknown message")
         || normalized.contains("error code: 10008")
 }
 
-fn forum_thread_name(content: Option<&str>, file_name: Option<&str>) -> String {
+pub(super) fn forum_thread_name(content: Option<&str>, file_name: Option<&str>) -> String {
     let candidate = content
         .and_then(|content| content.lines().map(str::trim).find(|line| !line.is_empty()))
         .or_else(|| file_name.map(str::trim).filter(|name| !name.is_empty()))
@@ -487,7 +498,7 @@ fn forum_thread_message_body(content: &str) -> serde_json::Value {
     with_default_allowed_mentions(serde_json::json!({ "content": content }))
 }
 
-fn forum_thread_payload(
+pub(super) fn forum_thread_payload(
     content: &str,
     file_name: Option<&str>,
     auto_archive_duration: Option<u32>,

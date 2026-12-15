@@ -59,7 +59,7 @@ impl TelegramAdapter {
         direct_mention || self.is_reply_to_bot(msg) || self.matches_mention_pattern(msg)
     }
 
-    fn telegram_message_sender_authorized(&self, msg: &TelegramMessage, is_group: bool) -> bool {
+    pub(super) fn telegram_message_sender_authorized(&self, msg: &TelegramMessage, is_group: bool) -> bool {
         match msg.from.as_ref() {
             Some(user) => self.telegram_user_authorized(user, is_group),
             None if msg.sender_chat.is_some() => self.telegram_chat_authorized(
@@ -105,7 +105,7 @@ impl TelegramAdapter {
                     .any(|user| !user.trim().is_empty()))
     }
 
-    fn is_own_bot_message(&self, msg: &TelegramMessage) -> bool {
+    pub(super) fn is_own_bot_message(&self, msg: &TelegramMessage) -> bool {
         let Some(from) = msg.from.as_ref() else {
             return false;
         };
@@ -159,7 +159,7 @@ impl TelegramAdapter {
             .unwrap_or(true)
     }
 
-    fn telegram_user_matches_allowed(user: &User, allowed: &str) -> bool {
+    pub(super) fn telegram_user_matches_allowed(user: &User, allowed: &str) -> bool {
         let allowed = allowed.trim();
         if allowed.is_empty() {
             return false;
@@ -185,7 +185,7 @@ impl TelegramAdapter {
             .unwrap_or(false)
     }
 
-    fn telegram_chat_matches_allowed(chat: &Chat, allowed: &str) -> bool {
+    pub(super) fn telegram_chat_matches_allowed(chat: &Chat, allowed: &str) -> bool {
         let allowed = allowed.trim();
         if allowed.is_empty() {
             return false;
@@ -221,7 +221,7 @@ impl TelegramAdapter {
         })
     }
 
-    fn has_direct_bot_mention(&self, msg: &TelegramMessage, is_command: bool) -> bool {
+    pub(super) fn has_direct_bot_mention(&self, msg: &TelegramMessage, is_command: bool) -> bool {
         let Some(bot_username) = self.config.bot_username.as_deref() else {
             return !self.config.exclusive_bot_mentions && !self.config.require_mention;
         };
@@ -297,7 +297,7 @@ impl TelegramAdapter {
         false
     }
 
-    fn is_reply_to_bot(&self, msg: &TelegramMessage) -> bool {
+    pub(super) fn is_reply_to_bot(&self, msg: &TelegramMessage) -> bool {
         let Some(reply) = msg.reply_to_message.as_ref() else {
             return false;
         };

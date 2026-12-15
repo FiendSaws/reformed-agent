@@ -2,7 +2,9 @@
 // Discord channel policy
 // ---------------------------------------------------------------------------
 
-fn scalar_json_to_discord_id(value: &serde_json::Value) -> Option<String> {
+use super::*;
+
+pub(super) fn scalar_json_to_discord_id(value: &serde_json::Value) -> Option<String> {
     match value {
         serde_json::Value::String(s) => {
             let trimmed = s.trim();
@@ -35,7 +37,7 @@ fn discord_id_set_from_json(value: Option<&serde_json::Value>) -> BTreeSet<Strin
     }
 }
 
-fn bool_from_json(value: Option<&serde_json::Value>, default: bool) -> bool {
+pub(super) fn bool_from_json(value: Option<&serde_json::Value>, default: bool) -> bool {
     match value {
         Some(serde_json::Value::Bool(v)) => *v,
         Some(serde_json::Value::Number(n)) => n.as_i64().map(|v| v != 0).unwrap_or(default),
@@ -200,7 +202,7 @@ impl DiscordChannelContext {
     }
 }
 
-fn id_matches_any(candidate: &str, allowed: &BTreeSet<String>) -> bool {
+pub(super) fn id_matches_any(candidate: &str, allowed: &BTreeSet<String>) -> bool {
     let candidate = candidate.trim();
     if candidate.is_empty() {
         return false;
@@ -538,7 +540,7 @@ pub fn discord_skill_command_decision(
 // Discord gateway parity helpers
 // ---------------------------------------------------------------------------
 
-fn discord_user_identifier_requires_member_lookup(raw: &str) -> bool {
+pub(super) fn discord_user_identifier_requires_member_lookup(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return false;

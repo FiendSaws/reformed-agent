@@ -1,5 +1,7 @@
+use super::*;
+
 /// A button tap from user `from`, carrying its card's message in `chat`, or none as in DM Topics.
-fn approval_tap(id: &str, data: &str, chat: Option<i64>, from: i64) -> CallbackQuery {
+pub(super) fn approval_tap(id: &str, data: &str, chat: Option<i64>, from: i64) -> CallbackQuery {
     let mut tap = serde_json::json!({
         "id": id,
         "from": {"id": from, "is_bot": false, "first_name": "Fixture"},
@@ -26,7 +28,9 @@ async fn approval_binding_adapter(answers: &[(&str, &str)]) -> (MockServer, Tele
     for (id, text) in answers {
         Mock::given(method("POST"))
             .and(path("/answerCallbackQuery"))
-            .and(body_partial_json(serde_json::json!({"callback_query_id": id, "text": text})))
+            .and(body_partial_json(
+                serde_json::json!({"callback_query_id": id, "text": text}),
+            ))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({"ok": true, "result": true})),
@@ -117,7 +121,10 @@ async fn approval_tap_fails_closed_for_group_and_username_cards() {
     let refused = "Approval already resolved";
     let (server, adapter) = approval_binding_adapter(&[
         ("cb-group-dm", refused),
-        ("cb-group", "Approval expired: this command is no longer waiting"),
+        (
+            "cb-group",
+            "Approval expired: this command is no longer waiting",
+        ),
     ])
     .await;
     let request = GatewayApprovalRequest {

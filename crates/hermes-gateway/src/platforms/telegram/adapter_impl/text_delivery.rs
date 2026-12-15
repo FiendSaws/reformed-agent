@@ -1,3 +1,5 @@
+use super::*;
+
 impl TelegramAdapter {
     /// Send a text message, splitting into multiple messages if it exceeds
     /// the 4096 character limit.
@@ -33,7 +35,7 @@ impl TelegramAdapter {
         .await
     }
 
-    async fn send_text_inner(
+    pub(in super::super) async fn send_text_inner(
         &self,
         chat_id: &str,
         text: &str,
@@ -106,7 +108,7 @@ impl TelegramAdapter {
         Ok(message_ids)
     }
 
-    async fn try_send_rich_text(
+    pub(in super::super) async fn try_send_rich_text(
         &self,
         chat_id: &str,
         text: &str,
@@ -133,7 +135,7 @@ impl TelegramAdapter {
             .map(Some)
     }
 
-    async fn try_edit_rich_text(
+    pub(in super::super) async fn try_edit_rich_text(
         &self,
         chat_id: &str,
         message_id: &str,
@@ -219,7 +221,7 @@ impl TelegramAdapter {
         Ok(())
     }
 
-    async fn send_json_with_thread_fallback<T: serde::de::DeserializeOwned>(
+    pub(in super::super) async fn send_json_with_thread_fallback<T: serde::de::DeserializeOwned>(
         &self,
         method: &str,
         mut body: serde_json::Value,
@@ -262,7 +264,7 @@ impl TelegramAdapter {
         }
     }
 
-    fn strip_thread_fields_for_fallback(body: &mut serde_json::Value) -> bool {
+    pub(in super::super) fn strip_thread_fields_for_fallback(body: &mut serde_json::Value) -> bool {
         let Some(obj) = body.as_object_mut() else {
             return false;
         };
@@ -288,7 +290,10 @@ impl TelegramAdapter {
             .or_else(|| value.as_i64().map(|id| id.to_string()))
     }
 
-    fn prune_stale_dm_topic_binding_target(&self, target: Option<(String, String)>) {
+    pub(in super::super) fn prune_stale_dm_topic_binding_target(
+        &self,
+        target: Option<(String, String)>,
+    ) {
         let Some((chat_id, thread_id)) = target else {
             return;
         };
@@ -301,7 +306,7 @@ impl TelegramAdapter {
         }
     }
 
-    fn gateway_error_thread_or_reply_missing(err: &GatewayError) -> bool {
+    pub(in super::super) fn gateway_error_thread_or_reply_missing(err: &GatewayError) -> bool {
         match err {
             GatewayError::SendFailed(message)
             | GatewayError::Platform(message)
@@ -321,5 +326,4 @@ impl TelegramAdapter {
     // -----------------------------------------------------------------------
     // File operations
     // -----------------------------------------------------------------------
-
 }

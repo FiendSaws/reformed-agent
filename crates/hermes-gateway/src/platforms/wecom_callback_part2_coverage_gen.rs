@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn decrypt_xml_rejects_bad_ciphertext() {
     let app = make_app("a", "ww_test", 3);

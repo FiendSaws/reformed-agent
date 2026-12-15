@@ -451,7 +451,8 @@ impl MessageDeduplicator {
     }
 }
 
-include!("gateway/profile_overlay.rs");
+mod profile_overlay;
+use profile_overlay::*;
 
 // ---------------------------------------------------------------------------
 // Gateway
@@ -529,7 +530,7 @@ pub struct PlatformAccessPolicy {
     pub reactions_enabled: Option<bool>,
 }
 
-include!("gateway/platform_access_policy.rs");
+mod platform_access_policy;
 
 #[derive(Debug, Clone, Copy)]
 struct ReactionLifecyclePlan {
@@ -538,14 +539,17 @@ struct ReactionLifecyclePlan {
     error: &'static str,
 }
 
-include!("gateway/lifecycle_methods.rs");
-include!("gateway/routing_fence_guards.rs");
+mod lifecycle_methods;
+mod routing_fence_guards;
+use routing_fence_guards::*;
 include!("gateway/routing_fence_methods.rs");
-include!("gateway/routing_methods.rs");
+mod routing_methods;
 include!("gateway/slash_command_methods.rs");
 
 include!("gateway/routing_send.rs");
-include!("gateway/reply_recovery_methods.rs");
+mod reply_recovery_methods;
+#[cfg(test)]
+use reply_recovery_methods::*;
 
 #[cfg(test)]
 #[path = "gateway/tests/routing_send_contracts.rs"]

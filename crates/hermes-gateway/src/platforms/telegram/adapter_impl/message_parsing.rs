@@ -1,3 +1,5 @@
+use super::*;
+
 impl TelegramAdapter {
     /// Parse a Telegram Update into an IncomingMessage.
     ///

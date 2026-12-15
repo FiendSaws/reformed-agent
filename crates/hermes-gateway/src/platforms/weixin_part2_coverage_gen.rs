@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn guess_chat_variants() {
     let acc = "bot-acc";

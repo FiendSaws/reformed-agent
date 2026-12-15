@@ -1,13 +1,16 @@
-include!("adapter_impl/core.rs");
-include!("adapter_impl/rich_text.rs");
-include!("adapter_impl/message_routing.rs");
-include!("adapter_impl/text_delivery.rs");
+use super::*;
+
+#[path = "adapter_impl/core.rs"]
+mod core_part;
+mod files_admin;
+mod http_helpers;
+mod image_approval;
 include!("adapter_impl/media_delivery.rs");
-include!("adapter_impl/polling.rs");
-include!("adapter_impl/message_parsing.rs");
-include!("adapter_impl/files_admin.rs");
-include!("adapter_impl/image_approval.rs");
-include!("adapter_impl/http_helpers.rs");
+mod message_parsing;
+include!("adapter_impl/message_routing.rs");
+mod polling;
+mod rich_text;
+mod text_delivery;
 
 #[async_trait]
 impl PlatformAdapter for TelegramAdapter {
@@ -191,7 +194,7 @@ impl PlatformAdapter for TelegramAdapter {
 
 /// Split a message into chunks that fit within the given max length,
 /// preferring to break at newline boundaries.
-fn split_message(text: &str, max_len: usize) -> Vec<String> {
+pub(super) fn split_message(text: &str, max_len: usize) -> Vec<String> {
     if text.len() <= max_len {
         return vec![text.to_string()];
     }
@@ -225,7 +228,7 @@ fn split_message(text: &str, max_len: usize) -> Vec<String> {
     chunks
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
@@ -237,7 +240,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     truncated
 }
 
-fn parse_approval_callback(data: &str) -> Option<(ApprovalChoice, u64)> {
+pub(super) fn parse_approval_callback(data: &str) -> Option<(ApprovalChoice, u64)> {
     let mut parts = data.split(':');
     if parts.next()? != "approval" {
         return None;

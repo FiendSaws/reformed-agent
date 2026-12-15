@@ -1,3 +1,5 @@
+use super::*;
+
 impl TelegramAdapter {
     /// Fetch updates from Telegram using long polling.
     pub async fn get_updates(&self) -> Result<Vec<Update>, GatewayError> {
@@ -121,5 +123,4 @@ impl TelegramAdapter {
     // -----------------------------------------------------------------------
     // Update parsing
     // -----------------------------------------------------------------------
-
 }

@@ -1,3 +1,5 @@
+use super::*;
+
 #[tokio::test]
 async fn expired_tenant_token_triggers_refresh() {
     let adapter = adapter_without_token();

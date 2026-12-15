@@ -1,3 +1,5 @@
+use super::*;
+
 mod rest_contract {
     use super::*;
     use serde_json::json;
@@ -396,7 +398,10 @@ mod rest_contract {
             expected_retry["message_reference"],
             json!({"message_id": "original", "fail_if_not_exists": false})
         );
-        expected_retry.as_object_mut().unwrap().remove("message_reference");
+        expected_retry
+            .as_object_mut()
+            .unwrap()
+            .remove("message_reference");
         let retry: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
         assert_eq!(retry, expected_retry);
     }
@@ -475,7 +480,11 @@ mod rest_contract {
                     .starts_with(b"multipart/form-data")
                 {
                     let filename = b"filename=\"poster.svg\"";
-                    let id = if request.body.windows(filename.len()).any(|part| part == filename) {
+                    let id = if request
+                        .body
+                        .windows(filename.len())
+                        .any(|part| part == filename)
+                    {
                         "image"
                     } else {
                         "attachment"
@@ -558,7 +567,8 @@ mod rest_contract {
                 .split(&delimiter)
                 .filter_map(|part| part.split_once("\r\n\r\n"))
                 .collect();
-            let [(file_header, file_body), (payload_header, payload_body)] = parts.as_slice() else {
+            let [(file_header, file_body), (payload_header, payload_body)] = parts.as_slice()
+            else {
                 panic!("expected an attachment and its metadata");
             };
             let filename = format!("filename=\"{filename}\"");
@@ -605,23 +615,38 @@ mod rest_contract {
         let errors = [
             (
                 "forum post",
-                adapter.send_forum_post("forum", "Fixture summary", None).await.unwrap_err(),
+                adapter
+                    .send_forum_post("forum", "Fixture summary", None)
+                    .await
+                    .unwrap_err(),
             ),
             (
                 "embed",
-                adapter.send_embed("channel", Some("Fixture embed"), &[]).await.unwrap_err(),
+                adapter
+                    .send_embed("channel", Some("Fixture embed"), &[])
+                    .await
+                    .unwrap_err(),
             ),
             (
                 "add_reaction",
-                adapter.add_reaction("channel", "message", "%E2%9C%85").await.unwrap_err(),
+                adapter
+                    .add_reaction("channel", "message", "%E2%9C%85")
+                    .await
+                    .unwrap_err(),
             ),
             (
                 "remove_reaction",
-                adapter.remove_reaction("channel", "message", "%E2%9C%85").await.unwrap_err(),
+                adapter
+                    .remove_reaction("channel", "message", "%E2%9C%85")
+                    .await
+                    .unwrap_err(),
             ),
             (
                 "create_thread",
-                adapter.create_thread("channel", "message", "Fixture topic", None).await.unwrap_err(),
+                adapter
+                    .create_thread("channel", "message", "Fixture topic", None)
+                    .await
+                    .unwrap_err(),
             ),
             (
                 "register_commands",
@@ -629,19 +654,29 @@ mod rest_contract {
             ),
             (
                 "register_guild_commands",
-                adapter.register_guild_slash_commands("fixture-guild", &[]).await.unwrap_err(),
+                adapter
+                    .register_guild_slash_commands("fixture-guild", &[])
+                    .await
+                    .unwrap_err(),
             ),
             (
                 "interaction response",
-                adapter.respond_to_interaction("fixture-interaction", "fixture-callback-value", "Fixture response")
+                adapter
+                    .respond_to_interaction(
+                        "fixture-interaction",
+                        "fixture-callback-value",
+                        "Fixture response",
+                    )
                     .await
                     .unwrap_err(),
             ),
         ];
         for (operation, error) in errors {
-            assert!(matches!(error, GatewayError::SendFailed(ref message)
+            assert!(
+                matches!(error, GatewayError::SendFailed(ref message)
                 if message == &format!("Discord {operation} API error: {maintenance}")),
-                "{operation}: {error}");
+                "{operation}: {error}"
+            );
         }
     }
 
@@ -651,12 +686,17 @@ mod rest_contract {
         let adapter = adapter_for_mock(&server, None);
         Mock::given(method("POST"))
             .and(path("/channels/fixture-forum/threads"))
-            .and(body_partial_json(json!({"message": {"content": "Fixture summary"}})))
+            .and(body_partial_json(
+                json!({"message": {"content": "Fixture summary"}}),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "fixture-thread"})))
             .expect(1)
             .mount(&server)
             .await;
-        let outcome = adapter.send_forum_post("fixture-forum", "Fixture summary", None).await.unwrap();
+        let outcome = adapter
+            .send_forum_post("fixture-forum", "Fixture summary", None)
+            .await
+            .unwrap();
         assert_eq!(outcome.thread_id, "fixture-thread");
         assert_eq!(outcome.message_id, "fixture-thread");
         assert!(outcome.warnings.is_empty());

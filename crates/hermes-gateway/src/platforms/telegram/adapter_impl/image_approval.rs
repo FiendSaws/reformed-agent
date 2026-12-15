@@ -1,3 +1,5 @@
+use super::*;
+
 impl TelegramAdapter {
     pub async fn send_image_url_with_options(
         &self,
@@ -29,7 +31,7 @@ impl TelegramAdapter {
         Ok(())
     }
 
-    async fn set_message_reaction(
+    pub(in super::super) async fn set_message_reaction(
         &self,
         chat_id: &str,
         message_id: &str,
@@ -200,5 +202,4 @@ impl TelegramAdapter {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
-
 }

@@ -2,6 +2,8 @@
 // Discord thread participation persistence
 // ---------------------------------------------------------------------------
 
+use super::*;
+
 /// Persistent ordered set of Discord threads the bot has participated in.
 #[derive(Debug, Clone)]
 pub struct DiscordThreadParticipationTracker {
@@ -209,4 +211,3 @@ impl DiscordNonConversationalMessageTracker {
         &self.path
     }
 }
-

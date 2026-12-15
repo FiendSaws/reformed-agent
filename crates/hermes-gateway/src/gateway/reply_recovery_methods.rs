@@ -1,10 +1,12 @@
+use super::*;
+
 #[derive(Default)]
-struct RecoverPassOutcome {
+pub(super) struct RecoverPassOutcome {
     sent: usize,
-    write_failed: bool,
+    pub(super) write_failed: bool,
 }
 
-fn should_send_after_attempt(
+pub(super) fn should_send_after_attempt(
     attempt: crate::reply_recovery::AttemptOutcome,
     session_key: &str,
     out: &mut RecoverPassOutcome,
@@ -36,7 +38,7 @@ impl Gateway {
         self.reply_records.get().map(|(dir, _)| dir.clone())
     }
 
-    async fn has_unresolved_reply_recovery(&self, session_key: &str) -> bool {
+    pub(super) async fn has_unresolved_reply_recovery(&self, session_key: &str) -> bool {
         let Some(dir) = self.reply_records_dir() else {
             return false;
         };
@@ -68,7 +70,7 @@ impl Gateway {
         }
     }
 
-    async fn reply_begin(
+    pub(super) async fn reply_begin(
         &self,
         incoming: &IncomingMessage,
         session_key: &str,
@@ -97,7 +99,7 @@ impl Gateway {
     }
 
     #[cfg(test)]
-    async fn reply_begin_send(
+    pub(super) async fn reply_begin_send(
         &self,
         pending: Option<&PathBuf>,
         reply: &str,
@@ -105,7 +107,7 @@ impl Gateway {
         self.reply_begin_send_fenced(pending, reply, None).await
     }
 
-    async fn reply_begin_send_fenced(
+    pub(super) async fn reply_begin_send_fenced(
         &self,
         pending: Option<&PathBuf>,
         reply: &str,
@@ -134,7 +136,11 @@ impl Gateway {
         Ok(())
     }
 
-    async fn reply_finish(&self, pending: Option<PathBuf>, fence: Option<SessionFenceLease>) {
+    pub(super) async fn reply_finish(
+        &self,
+        pending: Option<PathBuf>,
+        fence: Option<SessionFenceLease>,
+    ) {
         let (Some(dir), Some(path)) = (self.reply_records_dir(), pending) else {
             return;
         };

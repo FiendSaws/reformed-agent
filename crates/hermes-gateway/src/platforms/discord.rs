@@ -38,11 +38,15 @@ const DISCORD_NONCONVERSATIONAL_STATE_FILENAME: &str = "discord_nonconversationa
 // DiscordConfig
 // ---------------------------------------------------------------------------
 
-include!("discord/core_config.rs");
-include!("discord/history_context.rs");
-include!("discord/channel_auth.rs");
+mod core_config;
+pub use core_config::*;
+mod history_context;
+pub use history_context::*;
+mod channel_auth;
+pub use channel_auth::*;
 include!("discord/command_media.rs");
-include!("discord/trackers.rs");
+mod trackers;
+pub use trackers::*;
 // ---------------------------------------------------------------------------
 // Discord Gateway opcodes & payload
 // ---------------------------------------------------------------------------

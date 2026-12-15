@@ -1,19 +1,21 @@
-struct ApprovalGrantCleanup {
-    session_manager: Arc<SessionManager>,
-    generation: SessionGeneration,
-    grant_cutoff: std::time::Instant,
+use super::*;
+
+pub(super) struct ApprovalGrantCleanup {
+    pub(super) session_manager: Arc<SessionManager>,
+    pub(super) generation: SessionGeneration,
+    pub(super) grant_cutoff: std::time::Instant,
 }
 
-struct CancelledTurnCleanup {
-    busy_sessions: Arc<RwLock<BusySessionCoordinator>>,
-    session_key: String,
-    active_cleared: bool,
-    approval: Option<ApprovalGrantCleanup>,
-    permit: Option<SessionFencePermit>,
+pub(super) struct CancelledTurnCleanup {
+    pub(super) busy_sessions: Arc<RwLock<BusySessionCoordinator>>,
+    pub(super) session_key: String,
+    pub(super) active_cleared: bool,
+    pub(super) approval: Option<ApprovalGrantCleanup>,
+    pub(super) permit: Option<SessionFencePermit>,
 }
 
 impl CancelledTurnCleanup {
-    async fn run(self) {
+    pub(super) async fn run(self) {
         if !self.active_cleared {
             let mut busy = self.busy_sessions.write().await;
             busy.complete_active(&self.session_key, ProcessingOutcome::Cancelled);
@@ -35,7 +37,7 @@ impl CancelledTurnCleanup {
 
 /// RAII guard that clears active turn state, revokes any unused approval grant,
 /// and releases the fence permit if a caller cancels `route_message` mid-turn.
-struct ActiveTurnGuard {
+pub(super) struct ActiveTurnGuard {
     busy_sessions: Arc<RwLock<BusySessionCoordinator>>,
     session_key: String,
     permit: Option<SessionFencePermit>,
@@ -44,7 +46,7 @@ struct ActiveTurnGuard {
 }
 
 impl ActiveTurnGuard {
-    fn new(
+    pub(super) fn new(
         busy_sessions: Arc<RwLock<BusySessionCoordinator>>,
         session_key: String,
         permit: SessionFencePermit,
@@ -58,14 +60,14 @@ impl ActiveTurnGuard {
         }
     }
 
-    fn permit_lease(&self) -> SessionFenceLease {
+    pub(super) fn permit_lease(&self) -> SessionFenceLease {
         self.permit
             .as_ref()
             .expect("active turn guard holds permit until completion")
             .lease()
     }
 
-    fn mark_approval_granted(
+    pub(super) fn mark_approval_granted(
         &mut self,
         session_manager: Arc<SessionManager>,
         generation: SessionGeneration,
@@ -77,11 +79,11 @@ impl ActiveTurnGuard {
         });
     }
 
-    fn clear_approval_grant(&mut self) {
+    pub(super) fn clear_approval_grant(&mut self) {
         self.approval_cleanup = None;
     }
 
-    async fn complete(mut self, outcome: ProcessingOutcome) -> SessionFencePermit {
+    pub(super) async fn complete(mut self, outcome: ProcessingOutcome) -> SessionFencePermit {
         let mut busy = self.busy_sessions.write().await;
         busy.complete_active(&self.session_key, outcome);
         self.active = false;
@@ -136,7 +138,7 @@ impl Drop for ActiveTurnGuard {
 
 /// RAII guard that releases an uncommitted replay-head reservation on task
 /// cancellation without popping the message from `pending`.
-struct PendingHeadGuard {
+pub(super) struct PendingHeadGuard {
     busy_sessions: Arc<RwLock<BusySessionCoordinator>>,
     session_key: String,
     token: u64,
@@ -145,7 +147,7 @@ struct PendingHeadGuard {
 }
 
 impl PendingHeadGuard {
-    fn new(
+    pub(super) fn new(
         busy_sessions: Arc<RwLock<BusySessionCoordinator>>,
         session_key: String,
         token: u64,
@@ -160,19 +162,19 @@ impl PendingHeadGuard {
         }
     }
 
-    fn token(&self) -> u64 {
+    pub(super) fn token(&self) -> u64 {
         self.token
     }
 
-    fn origin_generation(&self) -> Option<&SessionGeneration> {
+    pub(super) fn origin_generation(&self) -> Option<&SessionGeneration> {
         self.origin_generation.as_ref()
     }
 
-    fn disarm(&mut self) {
+    pub(super) fn disarm(&mut self) {
         self.armed = false;
     }
 
-    async fn consume(mut self) {
+    pub(super) async fn consume(mut self) {
         let mut busy = self.busy_sessions.write().await;
         let _ = busy.consume_reserved_head(&self.session_key, self.token);
         self.armed = false;
@@ -202,42 +204,42 @@ impl Drop for PendingHeadGuard {
 
 /// Per-task drain state; field order ensures `active_reservation` releases before
 /// `owned_permit` drops on task cancellation.
-struct DrainState {
-    active_reservation: Option<PendingHeadGuard>,
-    owned_permit: Option<SessionFencePermit>,
+pub(super) struct DrainState {
+    pub(super) active_reservation: Option<PendingHeadGuard>,
+    pub(super) owned_permit: Option<SessionFencePermit>,
 }
 
-struct ReservedReplay {
-    incoming: IncomingMessage,
-    sender: IncomingSender,
-    guard: PendingHeadGuard,
+pub(super) struct ReservedReplay {
+    pub(super) incoming: IncomingMessage,
+    pub(super) sender: IncomingSender,
+    pub(super) guard: PendingHeadGuard,
 }
 
-enum RouteStep {
+pub(super) enum RouteStep {
     Done,
     SwapReplay(ReservedReplay),
     CompletedTurn { error: Option<GatewayError> },
 }
 
-enum ClaimedTurn {
+pub(super) enum ClaimedTurn {
     Handled,
     SwapReplay(ReservedReplay),
     Active(ActiveTurnGuard),
 }
 
 #[derive(Clone, Copy)]
-struct TurnClaimRequest<'a> {
-    incoming: &'a IncomingMessage,
-    session_key: &'a str,
-    turn_text: &'a str,
-    sender: IncomingSender,
-    approval_request_id: Option<u64>,
+pub(super) struct TurnClaimRequest<'a> {
+    pub(super) incoming: &'a IncomingMessage,
+    pub(super) session_key: &'a str,
+    pub(super) turn_text: &'a str,
+    pub(super) sender: IncomingSender,
+    pub(super) approval_request_id: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
-struct ApprovalTurnRequest<'a> {
-    incoming: &'a IncomingMessage,
-    session_key: &'a str,
-    generation: &'a SessionGeneration,
-    expected_request_id: u64,
+pub(super) struct ApprovalTurnRequest<'a> {
+    pub(super) incoming: &'a IncomingMessage,
+    pub(super) session_key: &'a str,
+    pub(super) generation: &'a SessionGeneration,
+    pub(super) expected_request_id: u64,
 }

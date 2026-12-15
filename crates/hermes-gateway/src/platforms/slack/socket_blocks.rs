@@ -1,5 +1,7 @@
+use super::*;
+
 impl SlackMediaFile {
-    fn from_value(file: &serde_json::Value) -> Option<Self> {
+    pub(super) fn from_value(file: &serde_json::Value) -> Option<Self> {
         let id = slack_value_string(file, "id");
         let name = slack_value_string(file, "name");
         let mimetype =
@@ -533,4 +535,3 @@ impl ModalView {
         serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}))
     }
 }
-

@@ -408,4 +408,5 @@ async fn wecom_callback_token_bind_transport_and_no_sender_branches() {
     assert!(reply.contains("200 OK"), "{reply}");
 }
 
-include!("wecom_callback_part2_coverage_gen.rs");
+#[path = "wecom_callback_part2_coverage_gen.rs"]
+mod wecom_callback_part2_coverage_gen;

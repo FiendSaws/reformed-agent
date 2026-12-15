@@ -1,3 +1,5 @@
+use super::*;
+
 fn default_true() -> bool {
     true
 }
@@ -58,15 +60,15 @@ pub struct SlackResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct SlackExternalUploadResponse {
-    ok: bool,
-    error: Option<String>,
-    file_id: Option<String>,
-    upload_url: Option<String>,
+pub(super) struct SlackExternalUploadResponse {
+    pub(super) ok: bool,
+    pub(super) error: Option<String>,
+    pub(super) file_id: Option<String>,
+    pub(super) upload_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct SlackAuthTestResponse {
+pub(super) struct SlackAuthTestResponse {
     pub ok: bool,
     #[serde(default)]
     pub error: Option<String>,
@@ -81,7 +83,7 @@ struct SlackAuthTestResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct SlackConversationsResponse {
+pub(super) struct SlackConversationsResponse {
     pub ok: bool,
     #[serde(default)]
     pub error: Option<String>,
@@ -92,13 +94,13 @@ struct SlackConversationsResponse {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct SlackResponseMetadata {
+pub(super) struct SlackResponseMetadata {
     #[serde(default)]
     pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct SlackConversation {
+pub(super) struct SlackConversation {
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
@@ -247,7 +249,7 @@ pub struct SlackMentionPolicy {
 }
 
 impl SlackMentionPolicy {
-    fn from_config(config: &SlackConfig) -> Self {
+    pub(super) fn from_config(config: &SlackConfig) -> Self {
         Self {
             require_mention: config.require_mention,
             bot_user_id: config.bot_user_id.clone(),

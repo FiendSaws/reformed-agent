@@ -1,3 +1,5 @@
+use super::*;
+
 impl TelegramAdapter {
     pub fn new(config: TelegramConfig) -> Result<Self, GatewayError> {
         Self::validate_webhook_secret(&config)?;
@@ -66,7 +68,7 @@ impl TelegramAdapter {
             .unwrap_or(false)
     }
 
-    fn split_gateway_chat_thread(chat_id: &str) -> (&str, Option<i64>) {
+    pub(in super::super) fn split_gateway_chat_thread(chat_id: &str) -> (&str, Option<i64>) {
         let Some((base_chat_id, thread_id)) = chat_id.rsplit_once(':') else {
             return (chat_id, None);
         };
@@ -167,7 +169,7 @@ impl TelegramAdapter {
         reply_to_message_id.is_some() && self.reply_to_mode().references_chunk(chunk_index)
     }
 
-    fn sanitize_bot_command_name(raw: &str) -> Option<String> {
+    pub(in super::super) fn sanitize_bot_command_name(raw: &str) -> Option<String> {
         let token = raw
             .trim()
             .trim_start_matches('/')
@@ -235,7 +237,7 @@ impl TelegramAdapter {
         raw
     }
 
-    fn command_menu_commands(&self) -> Vec<TelegramBotCommand> {
+    pub(in super::super) fn command_menu_commands(&self) -> Vec<TelegramBotCommand> {
         if !self.config.command_menu_enabled {
             return Vec::new();
         }
@@ -275,7 +277,7 @@ impl TelegramAdapter {
             .collect()
     }
 
-    async fn register_command_menu(&self) -> Result<usize, GatewayError> {
+    pub(in super::super) async fn register_command_menu(&self) -> Result<usize, GatewayError> {
         let commands = self.command_menu_commands();
         if commands.is_empty() {
             return Ok(0);

@@ -1614,9 +1614,11 @@ fn telegram_approval_callback_parses_and_tracks_state() {
 // parse_update tests (original, updated for new fields)
 // -----------------------------------------------------------------------
 
-include!("tests/update_media_config.rs");
-include!("tests/media_delivery_contract.rs");
-include!("tests/approval_tap_binding.rs");
+mod update_media_config;
+use update_media_config::*;
+mod approval_tap_binding;
+mod media_delivery_contract;
+use approval_tap_binding::*;
 
 #[tokio::test]
 async fn approval_card_answers_only_the_request_it_showed() {

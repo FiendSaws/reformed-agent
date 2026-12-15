@@ -765,4 +765,5 @@ async fn weixin_persisted_token_invalid_files_poll_exit_and_cdn_put_error() {
         .is_err());
 }
 
-include!("weixin_part2_coverage_gen.rs");
+#[path = "weixin_part2_coverage_gen.rs"]
+mod weixin_part2_coverage_gen;

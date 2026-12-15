@@ -2,15 +2,17 @@
 // SlackAdapter
 // ---------------------------------------------------------------------------
 
+use super::*;
+
 /// Slack Bot API platform adapter.
 pub struct SlackAdapter {
-    base: BasePlatformAdapter,
-    config: SlackConfig,
-    client: Client,
-    api_base: String,
-    file_upload_origin: reqwest::Url,
-    file_upload_client: Client,
-    stop_signal: Arc<Notify>,
+    pub(super) base: BasePlatformAdapter,
+    pub(super) config: SlackConfig,
+    pub(super) client: Client,
+    pub(super) api_base: String,
+    pub(super) file_upload_origin: reqwest::Url,
+    pub(super) file_upload_client: Client,
+    pub(super) stop_signal: Arc<Notify>,
     group_dm_scope_warned: Mutex<BTreeSet<String>>,
     user_token_warned: Mutex<BTreeSet<String>>,
 }
@@ -49,7 +51,9 @@ impl SlackAdapter {
         &self.config
     }
 
-    fn build_file_upload_client(builder: reqwest::ClientBuilder) -> Result<Client, GatewayError> {
+    pub(super) fn build_file_upload_client(
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Client, GatewayError> {
         builder
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -60,7 +64,7 @@ impl SlackAdapter {
             })
     }
 
-    fn reactions_enabled(&self) -> bool {
+    pub(super) fn reactions_enabled(&self) -> bool {
         reactions_toggle_enabled(
             std::env::var("SLACK_REACTIONS").ok().as_deref(),
             self.config.reactions,
@@ -590,7 +594,7 @@ impl SlackAdapter {
         self.list_user_conversations_from_base(&self.api_base).await
     }
 
-    async fn list_user_conversations_from_base(
+    pub(super) async fn list_user_conversations_from_base(
         &self,
         base_url: &str,
     ) -> Result<Vec<ChannelEntry>, GatewayError> {

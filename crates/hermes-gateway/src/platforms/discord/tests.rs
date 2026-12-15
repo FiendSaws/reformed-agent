@@ -1,4 +1,9 @@
-include!("tests/policy_and_history.rs");
-include!("tests/commands_and_channels.rs");
-include!("tests/gateway_protocol.rs");
-include!("tests/rest_contract.rs");
+use super::*;
+
+mod policy_and_history;
+use policy_and_history::*;
+mod commands_and_channels;
+mod gateway_protocol;
+use gateway_protocol::*;
+#[path = "tests/rest_contract.rs"]
+mod rest_contract_tests;

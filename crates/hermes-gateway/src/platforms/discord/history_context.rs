@@ -1,3 +1,5 @@
+use super::*;
+
 /// Discord bot-message acceptance policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscordBotMessagePolicy {
@@ -30,7 +32,7 @@ impl DiscordBotMessagePolicy {
     }
 }
 
-fn discord_message_type_is_user_visible(message_type: u8) -> bool {
+pub(super) fn discord_message_type_is_user_visible(message_type: u8) -> bool {
     matches!(message_type, 0 | 19)
 }
 
@@ -204,7 +206,7 @@ fn discord_history_message_is_non_conversational(
         || discord_looks_like_non_conversational_history_message(&message.content)
 }
 
-fn discord_history_line(
+pub(super) fn discord_history_line(
     message: &DiscordHistoryMessage,
     include_other_bots: bool,
     non_conversational_ids: &BTreeSet<String>,

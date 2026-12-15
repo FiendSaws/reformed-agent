@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn discord_connect_policy_matches_members_intent_and_sync_opt_out() {
     assert!(!discord_members_intent_required(["769524422783664158"]));

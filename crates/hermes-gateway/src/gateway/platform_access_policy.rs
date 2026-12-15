@@ -1,5 +1,7 @@
+use super::*;
+
 impl PlatformAccessPolicy {
-    fn has_allowlist(&self) -> bool {
+    pub(super) fn has_allowlist(&self) -> bool {
         !self.allowed_users.is_empty() || !self.admin_users.is_empty()
     }
 
@@ -10,7 +12,7 @@ impl PlatformAccessPolicy {
             || !self.ignored_channels.is_empty()
     }
 
-    fn fail_closed_default_warning(&self, platform: &str) -> Option<&'static str> {
+    pub(super) fn fail_closed_default_warning(&self, platform: &str) -> Option<&'static str> {
         if !platform.eq_ignore_ascii_case("discord")
             || self.group_mode != GroupAccessMode::Allowlist
             || self.has_any_access_configuration()
@@ -25,7 +27,7 @@ impl PlatformAccessPolicy {
         )
     }
 
-    fn user_matches_any(user_id: &str, set: &HashSet<String>) -> bool {
+    pub(super) fn user_matches_any(user_id: &str, set: &HashSet<String>) -> bool {
         let candidate = user_id.trim();
         if candidate.is_empty() {
             return false;
@@ -63,12 +65,12 @@ impl PlatformAccessPolicy {
         })
     }
 
-    fn is_channel_allowed(&self, channel_id: &str) -> bool {
+    pub(super) fn is_channel_allowed(&self, channel_id: &str) -> bool {
         self.allowed_channels.is_empty()
             || Self::channel_matches_any(channel_id, &self.allowed_channels)
     }
 
-    fn is_channel_ignored(&self, channel_id: &str) -> bool {
+    pub(super) fn is_channel_ignored(&self, channel_id: &str) -> bool {
         Self::channel_matches_any(channel_id, &self.ignored_channels)
     }
 
@@ -76,7 +78,7 @@ impl PlatformAccessPolicy {
         Self::channel_matches_any(channel_id, &self.authorized_group_chats)
     }
 
-    fn allows_sender_without_user_allowlist(
+    pub(super) fn allows_sender_without_user_allowlist(
         &self,
         incoming: &IncomingMessage,
         sender: IncomingSender,

@@ -1,6 +1,7 @@
+use super::*;
 use tokio::time::{sleep, Duration, Instant};
-use wiremock::matchers::{body_json, header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+pub(super) use wiremock::matchers::{body_json, header, method, path};
+pub(super) use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
 async fn discord_liveness_probe_uses_rest_users_me_and_bot_auth() {
@@ -168,7 +169,9 @@ async fn discord_json_response_rejects_oversized_body() {
         .await
         .expect_err("oversized JSON should fail closed");
 
-    assert!(err.to_string().contains("Discord API JSON response exceeds"));
+    assert!(err
+        .to_string()
+        .contains("Discord API JSON response exceeds"));
 }
 
 #[tokio::test]
