@@ -189,6 +189,6 @@ mod tests {
 
         let raw_fd = std::fs::File::open(tmp.path()).unwrap().into_raw_fd();
         assert!(unix::RawDirGuard::from_raw(raw_fd, std::ptr::null_mut()).is_err());
-        assert!(unix::finish_readdir(Vec::new(), libc::EIO).is_err());
+        assert!(unix::finish_readdir(Vec::<PinnedEntryStat>::new(), libc::EIO).is_err());
     }
 }
