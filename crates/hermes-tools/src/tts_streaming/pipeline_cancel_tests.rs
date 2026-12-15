@@ -178,12 +178,9 @@ async fn cancel_in_text_only_pipeline_discards_queued_text() {
         .feed(TextDelta::chunk("queued text without pcm sink"))
         .await
         .unwrap();
-    within_500ms(
-        pipeline.cancel_handle().cancel_and_flush(),
-        "text-only cancel_and_flush",
-    )
-    .await
-    .unwrap();
+    within_500ms(pipeline.cancel_and_flush(), "text-only cancel_and_flush")
+        .await
+        .unwrap();
     assert!(pipeline.coord.sanitizer.lock().unwrap().flush().is_empty());
     assert_eq!(pipeline.coord.buffer.lock().unwrap().pending_len(), 0);
     let outcome = within_500ms(pipeline.finish(), "text-only finish")

@@ -129,12 +129,9 @@ pub(super) fn handle_backup_command(
     Ok(CommandResult::Handled)
 }
 
-/// Handle `reformed storage [--json]`, printing local disk usage for the active home.
-pub fn handle_cli_storage(json: bool) {
-    println!(
-        "{}",
-        storage::render_for_home(&hermes_config::hermes_home(), json)
-    );
+/// Handle `reformed storage [--json]`, formatting local disk usage for the active home.
+pub fn handle_cli_storage(json: bool) -> String {
+    storage::render_for_home(&hermes_config::hermes_home(), json)
 }
 
 fn snapshot(home: &Path, args: &[&str]) -> String {

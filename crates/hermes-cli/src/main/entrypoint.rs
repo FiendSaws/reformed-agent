@@ -758,7 +758,7 @@ async fn run_main_with_cli(mut cli: Cli) -> ExitCode {
             hermes_cli::commands::handle_cli_backup(output).await
         }
         CliCommand::Storage(hermes_cli::cli::StorageArgs { json }) => {
-            hermes_cli::commands::handle_cli_storage(json);
+            println!("{}", hermes_cli::commands::handle_cli_storage(json));
             Ok(())
         }
         CliCommand::Import(ImportArgs { path }) => {

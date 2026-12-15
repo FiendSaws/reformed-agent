@@ -163,8 +163,10 @@ fn format_bytes_covers_all_units() {
 fn walk_pinned_entry_handles_missing_child_and_depth_cap() {
     let dir = tempdir().unwrap();
     let nested = dir.path().join("nested");
-    fs::create_dir_all(&nested).unwrap();
+    let too_deep = nested.join("sub");
+    fs::create_dir_all(&too_deep).unwrap();
     fs::write(nested.join("deep.bin"), vec![b'd'; 99]).unwrap();
+    fs::write(too_deep.join("skip.bin"), vec![b's'; 77]).unwrap();
 
     let PinnedDirOpen::Opened(root) = PinnedDir::open_existing_checked(dir.path()) else {
         panic!("expected opened dir");
@@ -187,6 +189,12 @@ fn walk_pinned_entry_handles_missing_child_and_depth_cap() {
     };
     walk_pinned_entry(&root, &nested_entry, MAX_WALK_DEPTH, None, &mut totals);
     assert_eq!((totals.files, totals.bytes, totals.links), (0, 0, 0));
+
+    walk_pinned_entry(&root, &nested_entry, MAX_WALK_DEPTH - 1, None, &mut totals);
+    assert_eq!((totals.files, totals.bytes, totals.links), (1, 99, 0));
+
+    let cli_json = super::super::handle_cli_storage(true);
+    assert!(cli_json.contains("\"total_bytes\""));
 }
 
 #[test]
