@@ -28,8 +28,8 @@ pub mod sentence_buffer;
 pub use elevenlabs_stream::{ElevenLabsStreamConfig, ElevenLabsStreamingClient};
 pub use minimax::{MiniMaxTtsBackend, MiniMaxVoiceSettings};
 pub use pipeline::{
-    PcmSink, PipelineOutcome, PipelineStats, SentenceSink, TextDelta, TtsStreamingPipeline,
-    VecSentenceSink,
+    PcmSink, PipelineOutcome, PipelineStats, SentenceSink, TextDelta, TtsCancelHandle,
+    TtsStreamingPipeline, VecSentenceSink,
 };
 pub use sanitizer::{strip_markdown_for_tts, IncrementalThinkStripper};
 pub use sentence_buffer::{SentenceBuffer, SentenceBufferConfig};
