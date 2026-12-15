@@ -544,6 +544,7 @@ mod routing_fence_guards;
 use routing_fence_guards::*;
 include!("gateway/routing_fence_methods.rs");
 mod routing_methods;
+mod slash_command_text;
 include!("gateway/slash_command_methods.rs");
 
 include!("gateway/routing_send.rs");
