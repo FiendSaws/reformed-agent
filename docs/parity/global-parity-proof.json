@@ -230,7 +230,7 @@
       "unverified_cases": 0
     }
   },
-  "generated_at_utc": "2026-12-06T20:53:53.120531+00:00",
+  "generated_at_utc": "2026-12-15T10:05:36.164834+00:00",
   "gpar_completion": {
     "GPAR-01": true,
     "GPAR-02": true,
@@ -256,9 +256,9 @@
     "max_deep_problem_solving_unverified_cases": 0.0,
     "max_deferred_review_overdue": 0.0,
     "max_divergence_review_overdue": 0.0,
-    "max_files_only_upstream": 26785.0,
+    "max_files_only_upstream": 27082.0,
     "max_queue_pending_commits": 0.0,
-    "max_shared_diff_deferred_rows": 18.0,
+    "max_shared_diff_deferred_rows": 5.0,
     "max_sota_harness_critical_gaps": 0.0,
     "max_sota_harness_missing_rust_refs": 0.0,
     "max_test_coverage_audit_critical_gaps": 0.0,
@@ -332,7 +332,7 @@
         "status": "pass"
       },
       {
-        "actual": 18.0,
+        "actual": 5.0,
         "limit": 0,
         "metric": "max_shared_diff_deferred_rows",
         "status": "fail"
@@ -498,18 +498,18 @@
     }
   },
   "sources": {
-    "adapter_matrix": "docs/parity/adapter-feature-matrix.json",
-    "behavioral_diff": "docs/parity/behavioral-similarity-diff.json",
-    "deep_problem_solving_diff": "docs/parity/deep-problem-solving-diff.json",
-    "divergence_validation": "docs/parity/divergence-validation.json",
-    "intent_mapping": "docs/parity/test-intent-mapping.json",
-    "parity_matrix": "docs/parity/parity-matrix.json",
-    "patch_queue": "docs/parity/upstream-missing-queue.json",
-    "shared_diff_classification": "docs/parity/shared-different-classification.json",
-    "sota_harness_matrix": "docs/parity/sota-harness-matrix.json",
-    "test_coverage_audit": "docs/parity/test-coverage-audit.json",
-    "thresholds": "docs/parity/global-parity-thresholds.json",
-    "workstream_status": "docs/parity/workstream-status.json"
+    "adapter_matrix": "docs\\parity\\adapter-feature-matrix.json",
+    "behavioral_diff": "docs\\parity\\behavioral-similarity-diff.json",
+    "deep_problem_solving_diff": "docs\\parity\\deep-problem-solving-diff.json",
+    "divergence_validation": "docs\\parity\\divergence-validation.json",
+    "intent_mapping": "docs\\parity\\test-intent-mapping.json",
+    "parity_matrix": "docs\\parity\\parity-matrix.json",
+    "patch_queue": "docs\\parity\\upstream-missing-queue.json",
+    "shared_diff_classification": "docs\\parity\\shared-different-classification.json",
+    "sota_harness_matrix": "docs\\parity\\sota-harness-matrix.json",
+    "test_coverage_audit": "docs\\parity\\test-coverage-audit.json",
+    "thresholds": "docs\\parity\\global-parity-thresholds.json",
+    "workstream_status": "docs\\parity\\workstream-status.json"
   },
   "test_coverage_audit_summary": {
     "audit_gate": {

@@ -113,6 +113,7 @@ async fn read_dir_entries(dir: &Path) -> std::io::Result<Vec<std::fs::DirEntry>>
 }
 
 mod review_command;
+mod settings_commands;
 
 // The command surface is intentionally split by subsystem. These files are
 // included in the original item order so this refactor changes layout only;

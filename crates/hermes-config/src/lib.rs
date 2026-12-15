@@ -16,6 +16,7 @@ pub fn contextlattice_checkpoint_project() -> String {
 }
 pub mod file_identity;
 pub mod file_safety;
+pub mod i18n;
 pub mod loader;
 pub mod managed_config;
 pub mod managed_gateway;

@@ -217,7 +217,14 @@ pub fn restore_checkpoint(
 ) -> Result<Vec<String>, CheckpointError> {
     let deadline = Instant::now() + limits.command_timeout;
     let hooks_dir = empty_hooks_dir()?;
-    let info = resolve_worktree_info(worktree_root, hooks_dir.path(), deadline)?;
+    // Only a rejected worktree at this stage is a pre-write provenance failure.
+    // Later path errors must still leave the recovery journal pending.
+    let info = match resolve_worktree_info(worktree_root, hooks_dir.path(), deadline) {
+        Err(CheckpointError::InvalidPath(reason)) => {
+            return Err(CheckpointError::ProvenanceMismatch(reason));
+        }
+        other => other?,
+    };
     let excluded = [info.git_dir.as_path(), info.common_dir.as_path()];
     let verified_tree = verify_provenance(
         &info.top,

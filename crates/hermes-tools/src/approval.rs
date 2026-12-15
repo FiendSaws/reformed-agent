@@ -12,8 +12,11 @@ use std::time::Duration;
 
 mod authority_guards;
 mod pipe_shell;
+mod saved_mode;
 
 pub use authority_guards::{detect_ship_code_command, detect_windows_dangerous_command};
+pub(crate) use saved_mode::local_yolo_requested;
+pub use saved_mode::{approval_state_from_env, persistent_approval_mode, ApprovalState};
 
 // ---------------------------------------------------------------------------
 // ApprovalDecision
@@ -260,6 +263,24 @@ pub struct CommandGuardContext {
     pub gateway_approval_timeout: Duration,
 }
 
+/// Where a run comes from: cron, then webhook, then gateway, else the local CLI.
+fn execution_origin(
+    cron: bool,
+    webhook: bool,
+    gateway: bool,
+) -> hermes_core::authority::ExecutionOrigin {
+    use hermes_core::authority::ExecutionOrigin;
+    if cron {
+        ExecutionOrigin::Cron
+    } else if webhook {
+        ExecutionOrigin::Webhook
+    } else if gateway {
+        ExecutionOrigin::Gateway
+    } else {
+        ExecutionOrigin::Cli
+    }
+}
+
 /// Single authoritative env-based execution authority resolver used across both
 /// `CommandGuardContext::from_env()` and `ApprovalManager`.
 ///
@@ -269,8 +290,8 @@ pub fn resolve_authority_from_env(
     gateway_interactive: bool,
 ) -> hermes_core::authority::ExecutionAuthority {
     use hermes_core::authority::{
-        ApprovalPolicy, ExecutionAttendance, ExecutionAuthority, ExecutionOrigin, NetworkPolicy,
-        PrincipalId, ProfileId,
+        ApprovalPolicy, ExecutionAttendance, ExecutionAuthority, NetworkPolicy, PrincipalId,
+        ProfileId,
     };
 
     let cron_session = env_var_enabled("HERMES_CRON_SESSION");
@@ -279,17 +300,8 @@ pub fn resolve_authority_from_env(
     let interactive = env_var_enabled("HERMES_INTERACTIVE");
     let gateway = env_var_enabled("HERMES_GATEWAY_SESSION") || gateway_interactive;
     let ask = env_var_enabled("HERMES_EXEC_ASK");
-    let yolo_requested = yolo_mode_from_env() || session_yolo;
 
-    let origin = if cron_session {
-        ExecutionOrigin::Cron
-    } else if webhook_session {
-        ExecutionOrigin::Webhook
-    } else if gateway {
-        ExecutionOrigin::Gateway
-    } else {
-        ExecutionOrigin::Cli
-    };
+    let origin = execution_origin(cron_session, webhook_session, gateway);
     let attendance = if cron_session || webhook_session || unattended_env {
         ExecutionAttendance::Unattended
     } else if interactive || gateway || ask {
@@ -297,6 +309,7 @@ pub fn resolve_authority_from_env(
     } else {
         ExecutionAttendance::Unattended
     };
+    let yolo_requested = saved_mode::yolo_requested(session_yolo, origin, attendance);
     let approval_policy = if attendance == ExecutionAttendance::Interactive && yolo_requested {
         ApprovalPolicy::Yolo
     } else if cron_session && cron_approval_mode_approves_from_env() {

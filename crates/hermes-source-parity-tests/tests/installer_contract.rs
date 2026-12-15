@@ -533,6 +533,47 @@ fn each_machine_architecture_downloads_its_own_archive() {
 }
 
 #[test]
+fn linux_arm_archive_matches_user_space_on_a_64_bit_kernel() {
+    for (bits, deb_arch, abi, asset) in [
+        ("32", "", "hf", "armv7-musl"),
+        ("", "armhf", "", "armv7-musl"),
+        ("64", "arm64", "", "aarch64"),
+        ("32", "armel", "", ""),
+    ] {
+        let fixture = InstallerFixture::new("arm-user-space");
+        write_executable(
+            &fixture.tools_dir.join("getconf"),
+            &format!("#!/bin/sh\n[ \"$1\" = LONG_BIT ] && echo '{bits}'\n"),
+        )
+        .expect("write fake getconf");
+        let output = fixture
+            .command()
+            .env("HERMES_FAKE_UNAME_S", "Linux")
+            .env("HERMES_FAKE_UNAME_M", "aarch64")
+            .env("HERMES_FAKE_DPKG_ARCH", deb_arch)
+            .env("HERMES_ARM_ABI", abi)
+            .output()
+            .expect("run installer");
+        let text = output_text(&output);
+        if asset.is_empty() {
+            assert!(!output.status.success(), "{text}");
+            assert!(text.contains("hard-float"), "{text}");
+            assert!(text.contains("Build from source with Cargo"), "{text}");
+            assert!(!text.contains("--from-source"), "{text}");
+            assert!(!fixture.root.join("curl-urls.log").exists());
+        } else {
+            assert!(output.status.success(), "{text}");
+            assert!(
+                text.contains(&format!(
+                    "Verified reformed-agent-linux-{asset}.tar.gz against SHA256SUMS."
+                )),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn architectures_without_an_archive_are_refused() {
     for (os, machine) in [("Darwin", "i386"), ("Linux", "mips64"), ("Linux", "armv6l")] {
         let fixture = InstallerFixture::new("arch-unsupported");

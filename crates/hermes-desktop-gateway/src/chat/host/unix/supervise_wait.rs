@@ -195,6 +195,7 @@ pub(super) fn kill_group_with(
     leader: i32,
     killpg_fn: impl FnOnce(i32) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    hermes_core::subprocess::validate_signal_group(leader).map_err(|e| e.to_string())?;
     // Darwin answers EPERM, not ESRCH, for a group whose members have all exited but are not yet
     // reaped, so there it means nothing is left to kill.
     let gone =

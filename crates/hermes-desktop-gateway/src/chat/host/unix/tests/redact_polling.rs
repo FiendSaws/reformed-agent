@@ -169,8 +169,15 @@ fn resolve_cleanup_and_kill_helpers_surface_errors() {
     );
 
     assert!(kill_group(i32::MAX).is_ok());
-    assert!(kill_group_with(42, |_| Err(std::io::Error::from_raw_os_error(libc::ESRCH))).is_ok());
-    let eperm = kill_group_with(42, |_| Err(std::io::Error::from_raw_os_error(libc::EPERM)));
+    assert!(
+        kill_group_with(i32::MAX, |_| Err(std::io::Error::from_raw_os_error(
+            libc::ESRCH
+        )))
+        .is_ok()
+    );
+    let eperm = kill_group_with(i32::MAX, |_| {
+        Err(std::io::Error::from_raw_os_error(libc::EPERM))
+    });
     assert_eq!(eperm.is_ok(), cfg!(target_vendor = "apple"));
     assert!(kill_run_with(42, |_| Err("g".into()), |_| Ok(())).is_err());
     assert!(kill_run_with(42, |_| Ok(()), |_| Err("s".into())).is_err());

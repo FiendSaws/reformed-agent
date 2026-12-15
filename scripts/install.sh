@@ -399,8 +399,15 @@ detect_target() {
     echo "Unsupported arch on macOS: $(uname -m)" >&2
     exit 1
   fi
+  # A 64-bit Raspberry Pi kernel can run a 32-bit user space.
+  if [[ "$os" == "linux" && "$arch" == "aarch64" ]]; then
+    if [[ "$(getconf LONG_BIT 2>/dev/null || true)" == 32 ]] ||
+       [[ "$(dpkg --print-architecture 2>/dev/null || true)" =~ ^arm(hf|el)$ ]]; then
+      arch="armv7-musl"
+    fi
+  fi
   if [[ "$os" == "linux" && "$arch" == "armv7-musl" ]] && ! is_linux_armhf; then
-    echo "Unsupported arch: $(uname -m) requires a hard-float (armhf/eabihf) Linux ABI; build from source with --from-source." >&2
+    echo "Unsupported arch: the Armv7 archive requires a hard-float (armhf/eabihf) Linux ABI. Build from source with Cargo." >&2
     exit 1
   fi
 

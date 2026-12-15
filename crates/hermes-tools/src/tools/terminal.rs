@@ -259,13 +259,7 @@ impl ToolHandler for TerminalHandler {
             let decision = self.approval.check_approval_with_authority(
                 command,
                 "local",
-                session_yolo
-                    || std::env::var("HERMES_YOLO_MODE").ok().is_some_and(|v| {
-                        matches!(
-                            v.trim().to_ascii_lowercase().as_str(),
-                            "1" | "true" | "yes" | "on"
-                        )
-                    }),
+                crate::approval::local_yolo_requested(session_yolo, &authority),
                 std::env::var("SUDO_PASSWORD")
                     .map(|v| !v.trim().is_empty())
                     .unwrap_or(false),

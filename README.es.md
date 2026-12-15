@@ -58,14 +58,14 @@ curl -fsSL https://github.com/yungSNAT/reformed-agent/releases/latest/download/r
 brew install local/reformed/reformed-agent
 ```
 
-Debian, Ubuntu, Fedora y Rocky Linux (`x86_64`, `aarch64`): a partir de la primera versión posterior a v0.22.0, cada versión incluye también un `.deb` y un `.rpm` por arquitectura (v0.22.0 no los tiene). Instalan `reformed` en `/usr/bin`:
+Debian, Ubuntu, Fedora y Rocky Linux (`x86_64`, `aarch64`): a partir de la primera versión posterior a v0.22.0, cada versión incluye también un `.deb` y un `.rpm` por arquitectura (v0.22.0 no los tiene). Instalan `reformed` en `/usr/bin`; instálalos con el gestor de paquetes del sistema (con privilegios de administrador):
 
 ```bash
-sudo dpkg -i reformed-agent-linux-x86_64.deb     # Debian, Ubuntu (installs or upgrades)
-sudo rpm -U reformed-agent-linux-x86_64.rpm      # Fedora, Rocky Linux, RHEL
+dpkg -i reformed-agent-linux-x86_64.deb     # Debian, Ubuntu (installs or upgrades)
+rpm -U reformed-agent-linux-x86_64.rpm      # Fedora, Rocky Linux, RHEL
 ```
 
-Los paquetes `x86_64` contienen la compilación estática con musl, por lo que se instalan sobre cualquier glibc; los `aarch64` contienen la compilación con glibc y requieren glibc 2.39 o posterior. Antes de instalar, comprueba el archivo con `SHA256SUMS`. Para desinstalar, usa `sudo dpkg --purge reformed-agent` o `sudo rpm -e reformed-agent`. Los paquetes no ejecutan ningún script.
+Los paquetes `x86_64` contienen la compilación estática con musl, por lo que se instalan sobre cualquier glibc; los `aarch64` contienen la compilación con glibc y requieren glibc 2.39 o posterior. Antes de instalar, comprueba el archivo con `SHA256SUMS`. Para desinstalar, usa `dpkg --purge reformed-agent` o `rpm -e reformed-agent`. Los paquetes no ejecutan ningún script.
 
 **Verificación y firmas.** Antes de desempaquetar, `install.sh` y [`scripts/install.ps1`](./scripts/install.ps1) comprueban el archivo con el `SHA256SUMS` de la versión y, si `cosign` está en el `PATH`, verifican también la firma de `SHA256SUMS`. Las versiones posteriores a v0.22.0 se firman con cosign 3: verifícalas con cosign 3.0 o posterior. Con `HERMES_REQUIRE_SIGNATURE=true` se rechaza cualquier instalación que no pueda verificarse así. `install.sh` rechaza un cosign anterior a 3.1.3 (2.6.5 en la serie 2), porque esas versiones pueden aceptar un paquete de firma falsificado.
 
@@ -91,7 +91,7 @@ Para verificar la firma, la procedencia de la compilación y el SBOM de la image
 
 ### Aplicación de escritorio
 
-Desde v0.23.0, descarga el instalador de escritorio desde [Releases](https://github.com/yungSNAT/reformed-agent/releases) y compruébalo con `SHA256SUMS`: el MSI para Windows x86_64, el DMG para Mac con Apple silicon o la AppImage para Linux x86_64. Si el instalador de Windows terminó pero v0.23.0 no se abrió, instala [v0.23.1](./docs/releases/v0.23.1.md) o posterior. En Linux, la AppImage necesita `libxkbcommon-x11` para abrir una ventana en X11; en Debian o Ubuntu, instálalo con `sudo apt install libxkbcommon-x11-0`.
+Desde v0.23.0, descarga el instalador de escritorio desde [Releases](https://github.com/yungSNAT/reformed-agent/releases) y compruébalo con `SHA256SUMS`: el MSI para Windows x86_64, el DMG para Mac con Apple silicon o la AppImage para Linux x86_64. Si el instalador de Windows terminó pero v0.23.0 no se abrió, instala [v0.23.1](./docs/releases/v0.23.1.md) o posterior. En Linux, la AppImage necesita `libxkbcommon-x11` para abrir una ventana en X11; en Debian o Ubuntu, instala el paquete `libxkbcommon-x11-0` mediante `apt install libxkbcommon-x11-0` (con privilegios de administrador).
 
 ```bash
 chmod +x reformed-desktop-linux-x86_64.AppImage
@@ -207,9 +207,9 @@ Los cambios concretos de este fork respecto al original están en [What Reformed
 
 ## Seguridad
 
-- Las habilidades se analizan antes de instalarse y antes de usarse. Modos de protección de habilidades: `strict`, `relaxed` (solo bloquea operaciones `rm` destructivas) y `off`.
+- Las habilidades se analizan antes de instalarse y antes de usarse. Modos de protección de habilidades: `strict` (predeterminado), `relaxed` (solo bloquea operaciones `rm` destructivas) y `off`.
 - Modos de ejecución de herramientas controlados por políticas: `off`, `audit` (registra lo que bloquearía y deja ejecutar la llamada), `simulate` y `enforce`; preajustes: `strict`, `balanced`, `dev` y `relaxed`.
-- Los valores predeterminados dependen del punto de entrada. Por sí solos, la protección de habilidades usa `strict` y la política de herramientas el preajuste `relaxed` en modo `enforce`. La aplicación CLI `reformed` arranca de otra forma: si `HERMES_SKILL_GUARD_MODE` y `HERMES_GUARD_MODE` no están definidas o están vacías, desactiva la protección de habilidades (`off`), y si `HERMES_TOOL_POLICY_PRESET` no está definida o está vacía, usa el preajuste `dev` en modo `audit`. Hasta que las definas, el contenido de las habilidades no se analiza con los patrones integrados y las infracciones de la política de herramientas se registran sin bloquearse. Basta con definir cualquiera de las dos variables de protección o el preajuste; la CLI no sustituye un modo que hayas elegido.
+- Los valores predeterminados seguros se aplican en todos los puntos de entrada, incluida la CLI `reformed`: si `HERMES_SKILL_GUARD_MODE` y `HERMES_GUARD_MODE` no están definidas o están vacías, la protección de habilidades usa `strict`; si `HERMES_TOOL_POLICY_PRESET` y `HERMES_TOOL_POLICY_MODE` no están definidas o están vacías, la política de herramientas usa el preajuste `relaxed` en modo `enforce`. Define esas variables explícitamente para elegir `off`, `dev` o `audit`; la CLI conserva cualquier valor que configures.
 - `security.tool_guard` puede indicar un programa que use el formato de hook PreToolUse de Claude Code; si está definido, los comandos de terminal locales, `write_file`, `patch` y los scripts cron lo consultan primero y solo se ejecutan si obtienen una autorización limpia.
 - Los valores secretos cargados se detectan de forma exacta: los valores de variables de entorno cuyo nombre indica una credencial (como `*_API_KEY` o `*_TOKEN`) y los valores de claves de credenciales en `config.yaml` aparecen como `***` en la salida de las herramientas, y se rechaza toda llamada a herramienta cuyos argumentos contengan uno de ellos. No cuentan los valores de menos de 8 caracteres, las palabras cortas, las rutas, las referencias `${VAR}` ni los marcadores documentados; las copias codificadas o fragmentadas no se detectan.
 - Los campos sensibles se ocultan en trazas y registros, y hay protecciones contra el recorrido de rutas (path traversal), las operaciones de archivo inseguras y las violaciones de límites en tiempo de ejecución.

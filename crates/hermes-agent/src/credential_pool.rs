@@ -147,6 +147,36 @@ impl CredentialPool {
         inner.keys[best_idx].key.clone()
     }
 
+    /// Get the highest-priority (earliest-configured) available API key.
+    ///
+    /// Unlike round-robin [`Self::get_key`], this always checks from index 0
+    /// first so a preferred pooled account is automatically reclaimed as soon
+    /// as its quota cooldown elapses.
+    pub fn get_preferred_key(&self) -> String {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Self::recover_failed_inner(&mut inner);
+        if inner.keys.is_empty() {
+            return String::new();
+        }
+        let now = Instant::now();
+        for entry in &mut inner.keys {
+            if entry.rate_limited_until.is_none_or(|until| until <= now) {
+                entry.use_count += 1;
+                entry.rate_limited_until = None;
+                return entry.key.clone();
+            }
+        }
+        let best_idx = inner
+            .keys
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, entry)| entry.rate_limited_until.unwrap_or(now))
+            .map(|(idx, _)| idx)
+            .unwrap_or(0);
+        inner.keys[best_idx].use_count += 1;
+        inner.keys[best_idx].key.clone()
+    }
+
     /// Mark a key as rate-limited for the given duration.
     pub fn mark_rate_limited(&self, key: &str, duration: Duration) {
         if let Ok(mut inner) = self.inner.lock() {
@@ -602,5 +632,28 @@ mod tests {
         let pool = CredentialPool::new(vec![]);
         assert!(pool.is_empty());
         assert_eq!(pool.get_key(), "");
+        assert_eq!(pool.get_preferred_key(), "");
+    }
+
+    #[test]
+    fn preferred_key_falls_back_during_cooldown_and_reclaims_when_elapsed() {
+        let pool = CredentialPool::new(vec!["primary".into(), "backup".into()]);
+        assert_eq!(pool.get_preferred_key(), "primary");
+        assert_eq!(pool.get_preferred_key(), "primary");
+        assert_eq!(pool.inner.lock().unwrap().keys[0].use_count, 2);
+
+        pool.mark_rate_limited("primary", Duration::from_secs(60));
+        assert_eq!(pool.get_preferred_key(), "backup");
+        assert_eq!(pool.inner.lock().unwrap().keys[1].use_count, 1);
+
+        // All keys rate-limited -> picks soonest expiring and increments use_count.
+        pool.mark_rate_limited("backup", Duration::from_secs(120));
+        assert_eq!(pool.get_preferred_key(), "primary");
+        assert_eq!(pool.inner.lock().unwrap().keys[0].use_count, 3);
+
+        // Once primary cooldown expires, get_preferred_key immediately reclaims primary.
+        pool.clear_rate_limit("primary");
+        assert_eq!(pool.get_preferred_key(), "primary");
+        assert_eq!(pool.inner.lock().unwrap().keys[0].use_count, 4);
     }
 }

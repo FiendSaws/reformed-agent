@@ -443,7 +443,8 @@ jobs:
                 'exclusive_marker_creation_refuses_preexisting_file',
                 'ownership_validates_marker_file_type_and_gateway_pid',
                 'remove_entry_no_follow_refuses_out_of_boundary_missing_depth_and_nested_mount',
-                'root_identity_mount_and_metadata_error_helpers_fail_closed'
+                'root_identity_mount_and_metadata_error_helpers_fail_closed',
+                'battery::tests::'
               )
             },
             @{

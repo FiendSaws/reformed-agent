@@ -343,7 +343,7 @@ fn symlink_diff(name: &str, target: &str) -> String {
 /// The text `/diff` prints for `diff`.
 pub(super) fn render_working_diff(request: &DiffRequest, diff: &WorkingDiff) -> String {
     if diff.stat.is_empty() && diff.diff.is_empty() && diff.untracked.is_empty() {
-        return "No changes.".to_string();
+        return hermes_config::i18n::t("gateway.diff.no_changes", &[]);
     }
     let mut out = Vec::new();
     if !diff.stat.is_empty() {

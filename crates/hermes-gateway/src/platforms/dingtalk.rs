@@ -429,7 +429,8 @@ impl DingTalkAdapter {
                     match Self::ws_uri(&endpoint, ticket) {
                         Ok(uri) => {
                             info!("DingTalk stream connecting…");
-                            match tokio_tungstenite::connect_async(&uri).await {
+                            match hermes_tools::tls::connect_ws_with_platform_tls(&uri, None).await
+                            {
                                 Ok((mut ws, _)) => {
                                     while inner.base.is_running() {
                                         tokio::select! {
@@ -934,6 +935,45 @@ mod dingtalk_ack_tests {
         tokio::time::timeout(Duration::from_secs(5), handle)
             .await
             .expect("start task timed out")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stream_once_returns_connected_on_clean_ws_close() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let ws_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_addr = ws_listener.local_addr().unwrap();
+        let ws_peer = tokio::spawn(async move {
+            let (stream, _) = ws_listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            ws.close(None).await.unwrap();
+        });
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/gateway/connections/open"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "endpoint": format!("ws://{ws_addr}"),
+                "ticket": "t"
+            })))
+            .mount(&server)
+            .await;
+        let adapter = DingTalkAdapter::new(DingTalkConfig {
+            openapi_endpoint: server.uri(),
+            ..sample_cfg()
+        })
+        .unwrap();
+        let inner = adapter.test_inner();
+        inner.base.mark_running();
+        let outcome =
+            tokio::time::timeout(Duration::from_secs(5), DingTalkAdapter::stream_once(&inner))
+                .await
+                .expect("stream_once timed out");
+        assert_eq!(outcome, (true, false));
+        tokio::time::timeout(Duration::from_secs(5), ws_peer)
+            .await
+            .expect("ws_peer timed out")
             .unwrap();
     }
 }

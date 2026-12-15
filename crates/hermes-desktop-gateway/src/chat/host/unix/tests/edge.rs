@@ -477,3 +477,10 @@ fn a_new_session_makes_the_process_its_leader_and_only_once() {
         "the child ran no test: {stdout}"
     );
 }
+
+#[test]
+fn kill_group_reports_an_invalid_process_group() {
+    let err = super::super::supervise_wait::kill_group_with(0, |_| panic!("unexpected signal"))
+        .unwrap_err();
+    assert!(err.contains("refusing to signal"), "{err}");
+}

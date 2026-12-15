@@ -81,7 +81,10 @@ async fn handle_model_command(app: &mut App, args: &[&str]) -> Result<CommandRes
             let provider_pick =
                 run_model_picker_select(app, "Select provider", &providers, default_provider_index);
             if !provider_pick.confirmed || provider_pick.index >= providers.len() {
-                emit_command_output(app, "Model switch cancelled.");
+                emit_command_output(
+                    app,
+                    hermes_config::i18n::t("cli.model.switch_cancelled", &[]),
+                );
                 return Ok(CommandResult::Handled);
             }
             let provider = providers[provider_pick.index].as_str();

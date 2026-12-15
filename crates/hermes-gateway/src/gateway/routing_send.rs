@@ -768,9 +768,9 @@ impl Gateway {
         let ack = if isolated_context {
             format!("💬 /btw: \"{}\"\nReply will appear here shortly.", preview)
         } else {
-            format!(
-                "🔄 Background task started: \"{}\"\nTask ID: {}\nYou can keep chatting — results will appear when done.",
-                preview, task_id
+            hermes_config::i18n::t(
+                "gateway.background.started",
+                &[("preview", &preview), ("task_id", &task_id)],
             )
         };
         self.send_message(&incoming.platform, &incoming.chat_id, &ack, None)

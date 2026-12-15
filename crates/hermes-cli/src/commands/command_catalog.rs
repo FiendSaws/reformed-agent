@@ -245,6 +245,10 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
         "Start an independent reviewer of the work just discussed as a background job (`/review [instructions]`)",
     ),
     (
+        "/refine",
+        "Review this conversation now and save lessons to memory/skills (`/refine [focus]`)",
+    ),
+    (
         "/plan",
         "Queue planning work or inspect planner queue status (`/plan caps ...`, `/plan depth ...`)",
     ),
@@ -383,10 +387,16 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/mouse", "Toggle mouse interactions in the TUI"),
     ("/verbose", "Toggle verbose mode"),
     ("/statusbar", "Toggle status bar visibility"),
+    ("/battery", "Show the battery level in the status bar (`on|off|status`)"),
     ("/footer", "Footer visibility compatibility surface"),
     ("/indicator", "Status indicator compatibility surface"),
     ("/sb", "Alias for /statusbar"),
     ("/yolo", "Toggle auto-approve mode"),
+    (
+        "/approvals",
+        "Show or set the persistent dangerous-command approval mode (`manual|off`)",
+    ),
+    ("/autoprune", "Turn automatic pruning of old sessions on or off (`on|off|status`)"),
     (
         "/browser",
         "Manage local Chrome CDP bridge (`status|connect [ws/http-url]|disconnect`)",

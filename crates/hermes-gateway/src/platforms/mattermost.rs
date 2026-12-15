@@ -7,7 +7,6 @@ use futures::{SinkExt, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
@@ -427,7 +426,7 @@ impl MattermostAdapter {
         F: FnMut(IncomingMattermostMessage) + Send,
     {
         let url = self.websocket_url();
-        let (mut socket, _) = connect_async(url.as_str())
+        let (mut socket, _) = hermes_tools::tls::connect_ws_with_platform_tls(url.as_str(), None)
             .await
             .map_err(Self::map_ws_error)?;
 

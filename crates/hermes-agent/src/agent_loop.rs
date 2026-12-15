@@ -86,6 +86,13 @@ include!("agent_loop/methods_hooks_memory_context.rs");
 include!("agent_loop/methods_runtime_provider.rs");
 include!("agent_loop/methods_prompt_llm.rs");
 include!("agent_loop/methods_run_helpers.rs");
+include!("agent_loop/run_core/state.rs");
+include!("agent_loop/run_core/mode.rs");
+include!("agent_loop/run_core/setup.rs");
+include!("agent_loop/run_core/llm_step.rs");
+include!("agent_loop/run_core/finalize.rs");
+include!("agent_loop/run_core/tool_step.rs");
+include!("agent_loop/run_core/driver.rs");
 include!("agent_loop/methods_run.rs");
 include!("agent_loop/methods_run_stream.rs");
 include!("agent_loop/methods_tool_prune.rs");
@@ -98,8 +105,13 @@ pub(crate) mod tests {
     include!("agent_loop/tests_core.rs");
     include!("agent_loop/tests_runtime.rs");
     include!("agent_loop/tests/tool_result_prune.rs");
+    include!("agent_loop/tests/refine_review.rs");
 }
 
 #[cfg(test)]
 #[path = "agent_loop/tests/governor_loop_contract.rs"]
 mod guard_contract_tests;
+
+#[cfg(test)]
+#[path = "agent_loop/tests/unified_run_parity.rs"]
+mod unified_run_parity_tests;

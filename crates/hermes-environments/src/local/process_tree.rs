@@ -375,11 +375,13 @@ impl ProcessTree {
     }
 }
 
-/// Sends `signal` to every process in group `group`.
+/// Sends `signal` to every process in group `group`, refusing to signal a
+/// non-positive, broadcast (`1`), or this process's own process group.
 #[cfg(unix)]
 fn kill_group(group: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
-    // SAFETY: kill(2) with a negative pid signals a process group and
-    // touches no memory.
+    hermes_core::subprocess::validate_signal_group(group)?;
+    // SAFETY: kill(2) with a negative group > 1 signals another
+    // process group and touches no memory.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     if unsafe { libc::kill(-group, signal) } == 0 {
         Ok(())

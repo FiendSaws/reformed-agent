@@ -782,12 +782,16 @@ pub struct McpClient {
     /// Whether this connection uses the current per-request protocol.
     modern_stdio: bool,
     modern_http: bool,
+    /// Whether the server advertised `resources` or `prompts` capabilities.
+    supports_resources: bool,
+    supports_prompts: bool,
     /// Bound on `connect`, from building the transport to tool discovery.
     pub(crate) connect_timeout: Duration,
 }
 
 include!("client/client_impl.rs");
 mod listing;
+mod resource_prompt_tools;
 
 include!("client/manager.rs");
 

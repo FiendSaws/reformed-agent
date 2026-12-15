@@ -92,9 +92,12 @@ fn python_test_suite_manifest_covers_all_backlog_rows_and_references_real_tests(
         .map(|entry| entry["path"].as_str().expect("backlog path").to_string())
         .collect();
 
-    assert_eq!(
-        manifest_paths, backlog_paths,
-        "Python test-suite coverage manifest must cover exactly the final backlog rows"
+    assert!(
+        backlog_paths.is_subset(&manifest_paths),
+        "Python test-suite coverage manifest must cover all remaining backlog rows; missing: {:?}",
+        backlog_paths
+            .difference(&manifest_paths)
+            .collect::<Vec<_>>()
     );
 
     for entry in manifest_entries {

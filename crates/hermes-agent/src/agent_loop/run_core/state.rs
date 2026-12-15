@@ -1,0 +1,145 @@
+/// Mutable per-run state shared across all phases of the unified agent loop.
+struct RunLoopState {
+    ctx: ContextManager,
+    tool_errors: Vec<hermes_core::ToolErrorRecord>,
+    session_id: String,
+    task_hint: String,
+    tool_schemas: Vec<ToolSchema>,
+    finalizers_apply: bool,
+    advertised_tool_names: HashSet<String>,
+    advertised_tool_names_display: String,
+    session_started_hooks_fired: bool,
+    prefill_range: Option<std::ops::Range<usize>>,
+    steers: TurnSteers,
+    persist_user_idx: Option<usize>,
+    codex_ack_continuations: u32,
+    review_memory_at_end: bool,
+    replay: ReplayRecorder,
+    max_turns_limit: Option<u32>,
+    total_turns: u32,
+    run_meter_start: Instant,
+    turn_meter: crate::resource_meter::TurnResourceMeter,
+    total_api_time_ms: u64,
+    total_tool_time_ms: u64,
+    accumulated_usage: Option<UsageStats>,
+    session_cost_usd: f64,
+    spent_before_run_usd: f64,
+    cost_warned: bool,
+    forced_runtime_route: Option<TurnRuntimeRoute>,
+    last_checkpoint_messages: Option<Vec<Message>>,
+    invalid_tool_retries: u32,
+    invalid_json_retries: u32,
+    truncated_tool_call_retries: u32,
+    last_content_with_tools: Option<String>,
+    context_pressure_warned_at: f64,
+    context_pressure_last_warn_at: Option<Instant>,
+    context_pressure_last_warn_percent: f64,
+    governor_llm_latency_window: VecDeque<u64>,
+    governor_tool_error_window: VecDeque<f64>,
+    governor_consecutive_error_turns: u32,
+    repo_review_budget_state: RepoReviewBudgetState,
+    objective_guard_retries: u32,
+    finalizer_evidence_retries: u32,
+    finalizer_output_quality_retries: u32,
+    finalizer_action_execution_retries: u32,
+    finalizer_web_research_retries: u32,
+    finalizer_google_workspace_retries: u32,
+    finalizer_task_focus_retries: u32,
+    finalizer_repo_research_plan_retries: u32,
+    governor_window_limit: usize,
+}
+
+struct RunLoopInit {
+    ctx: ContextManager,
+    session_id: String,
+    task_hint: String,
+    tool_schemas: Vec<ToolSchema>,
+    finalizers_apply: bool,
+    advertised_tool_names: HashSet<String>,
+    advertised_tool_names_display: String,
+    session_started_hooks_fired: bool,
+    prefill_range: Option<std::ops::Range<usize>>,
+    steers: TurnSteers,
+    persist_user_idx: Option<usize>,
+    review_memory_at_end: bool,
+    replay: ReplayRecorder,
+    max_turns_limit: Option<u32>,
+    spent_before_run_usd: f64,
+}
+
+impl RunLoopState {
+    fn new(init: RunLoopInit) -> Self {
+        Self {
+            ctx: init.ctx,
+            tool_errors: Vec::new(),
+            session_id: init.session_id,
+            task_hint: init.task_hint,
+            tool_schemas: init.tool_schemas,
+            finalizers_apply: init.finalizers_apply,
+            advertised_tool_names: init.advertised_tool_names,
+            advertised_tool_names_display: init.advertised_tool_names_display,
+            session_started_hooks_fired: init.session_started_hooks_fired,
+            prefill_range: init.prefill_range,
+            steers: init.steers,
+            persist_user_idx: init.persist_user_idx,
+            codex_ack_continuations: 0,
+            review_memory_at_end: init.review_memory_at_end,
+            replay: init.replay,
+            max_turns_limit: init.max_turns_limit,
+            total_turns: 0,
+            run_meter_start: Instant::now(),
+            turn_meter: crate::resource_meter::TurnResourceMeter::new(),
+            total_api_time_ms: 0,
+            total_tool_time_ms: 0,
+            accumulated_usage: None,
+            session_cost_usd: 0.0,
+            spent_before_run_usd: init.spent_before_run_usd,
+            cost_warned: false,
+            forced_runtime_route: None,
+            last_checkpoint_messages: None,
+            invalid_tool_retries: 0,
+            invalid_json_retries: 0,
+            truncated_tool_call_retries: 0,
+            last_content_with_tools: None,
+            context_pressure_warned_at: 0.0,
+            context_pressure_last_warn_at: None,
+            context_pressure_last_warn_percent: 0.0,
+            governor_llm_latency_window: VecDeque::new(),
+            governor_tool_error_window: VecDeque::new(),
+            governor_consecutive_error_turns: 0,
+            repo_review_budget_state: RepoReviewBudgetState::default(),
+            objective_guard_retries: 0,
+            finalizer_evidence_retries: 0,
+            finalizer_output_quality_retries: 0,
+            finalizer_action_execution_retries: 0,
+            finalizer_web_research_retries: 0,
+            finalizer_google_workspace_retries: 0,
+            finalizer_task_focus_retries: 0,
+            finalizer_repo_research_plan_retries: 0,
+            governor_window_limit: governor_window_size(),
+        }
+    }
+
+    fn graceful_interrupt(&mut self, agent: &AgentLoop) -> AgentResult {
+        agent.graceful_interrupt_result(
+            &mut self.ctx,
+            self.total_turns,
+            &self.tool_errors,
+            self.accumulated_usage.clone(),
+            self.session_cost_usd,
+            self.session_started_hooks_fired,
+            self.persist_user_idx,
+            self.prefill_range.clone(),
+        )
+    }
+
+    fn reset_finalizer_retries(&mut self) {
+        self.finalizer_evidence_retries = 0;
+        self.finalizer_output_quality_retries = 0;
+        self.finalizer_action_execution_retries = 0;
+        self.finalizer_web_research_retries = 0;
+        self.finalizer_google_workspace_retries = 0;
+        self.finalizer_task_focus_retries = 0;
+        self.finalizer_repo_research_plan_retries = 0;
+    }
+}

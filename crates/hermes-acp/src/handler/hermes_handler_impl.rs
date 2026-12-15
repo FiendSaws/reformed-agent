@@ -549,7 +549,7 @@ impl HermesAcpHandler {
             "compact" => self.compact_session_history(session_id),
             "queue" => {
                 if args.is_empty() {
-                    return Some("Usage: /queue <prompt>".to_string());
+                    return Some(hermes_config::i18n::t("gateway.queue.usage", &[]));
                 }
                 if self.session_manager.push_queued_prompt(session_id, args) {
                     Some("Queued prompt for the next turn.".to_string())

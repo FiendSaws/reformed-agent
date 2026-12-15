@@ -41,6 +41,7 @@ fn sample_record(auth: ExecutionAuthority, paused_at: Timestamp) -> SubAgentCont
         },
         awaiting_approval: false,
         pending_non_idempotent_tool: None,
+        cancelled_reason: None,
         paused_at,
     }
 }

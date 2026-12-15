@@ -610,7 +610,10 @@ impl Gateway {
 
         let mut lines = vec![format!("🔀 Model switched to: {}", request.model)];
         if let Some(provider) = request.provider.as_deref() {
-            lines.push(format!("Provider: {provider}"));
+            lines.push(hermes_config::i18n::t(
+                "gateway.model.provider_label",
+                &[("provider", &provider)],
+            ));
         }
 
         if persist {
@@ -1228,7 +1231,7 @@ impl Gateway {
                     self.send_message(
                         &incoming.platform,
                         &incoming.chat_id,
-                        "No previous message to retry.",
+                        &hermes_config::i18n::t("gateway.retry.no_previous", &[]),
                         None,
                     )
                     .await?;
@@ -1258,7 +1261,7 @@ impl Gateway {
                     return Ok(true);
                 };
                 let reply = if removed == 0 {
-                    "Nothing to undo.".to_string()
+                    hermes_config::i18n::t("gateway.undo.nothing", &[])
                 } else {
                     format!("↩️ Removed {} message(s) from current session.", removed)
                 };

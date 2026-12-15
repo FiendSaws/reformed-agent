@@ -37,11 +37,15 @@ mod edge_tests;
 mod fs_ops;
 #[path = "proposals_review.rs"]
 mod review;
+#[path = "proposals_rollback.rs"]
+mod rollback;
 #[cfg(test)]
 #[path = "proposals_tests.rs"]
 mod tests;
 #[path = "proposals_types.rs"]
 mod types;
+
+pub use rollback::{RollbackResult, SkillRevisionSummary};
 
 pub use review::{
     compute_proposal_revision_sha256, ProposalDetail, ProposalPage, ProposalSummary,
@@ -446,6 +450,16 @@ impl SkillProposalStore {
         )?;
 
         let target_display = self.skills_root.join(&target_skill_id);
+        if let (Some(prev_content), Some(prev_sha)) =
+            (current_live.as_deref(), current_sha.as_deref())
+        {
+            self.archive_skill_revision(&target_skill_id, prev_sha, prev_content)?;
+        }
+        self.archive_skill_revision(
+            &target_skill_id,
+            &proposal.proposed_sha256,
+            &proposal.proposed_content,
+        )?;
         let promoted_path = write_atomic_replace_contained_at(
             &target_skill_dir,
             &target_display,

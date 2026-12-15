@@ -1,25 +1,19 @@
 {
   "allowed_missing_upstream_commands": [
-    "/approvals",
-    "/autoprune",
     "/discard",
     "/login",
     "/loop",
     "/palette",
     "/pause",
-    "/refine",
     "/wake",
     "/worktree"
   ],
   "reasons": {
-    "/approvals": "Not ported at the v0.23.5 re-pin. Upstream: 'Show or set the persistent dangerous-command approval mode'.",
-    "/autoprune": "Not ported at the v0.23.5 re-pin. Upstream: 'Turn automatic pruning of old sessions on or off'. This tree prunes old sessions at start-up when `sessions.auto_prune` is set in config (crates/hermes-cli/src/app/app_impl/construction.rs).",
     "/discard": "Not ported at the v0.23.5 re-pin. Upstream: 'Drop a turn lost when Hermes restarted so this chat's queue runs again'.",
     "/login": "Not ported at the v0.23.5 re-pin. Upstream: 'Sign in with a Nous account (keeps your connectors)'. This tree signs in with `hermes auth nous` and reopens the portal login when a Nous token expires (crates/hermes-cli/src/app/app_impl/auth_context.rs).",
     "/loop": "Not ported at the v0.23.5 re-pin. Upstream: 'Re-run a prompt on a recurring interval in this session'.",
     "/palette": "Not ported at the v0.23.5 re-pin. Upstream: 'Open the fuzzy command palette (also Ctrl+P)'.",
     "/pause": "Not ported at the v0.23.5 re-pin. Upstream: 'Pause new work globally (emergency stop); '/pause off' resumes'.",
-    "/refine": "Not ported at the v0.23.5 re-pin. Upstream: 'Review this conversation now and save lessons to memory/skills'.",
     "/wake": "Not ported at the v0.23.5 re-pin. Upstream: 'Toggle the 'Hey Hermes' wake word listener'.",
     "/worktree": "Not ported at the v0.23.5 re-pin. Upstream: 'Show, list, create, or prune isolated git worktrees'."
   }

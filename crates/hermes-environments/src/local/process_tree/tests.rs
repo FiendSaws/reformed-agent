@@ -402,3 +402,15 @@ fn group_has_exited_in_handles_missing_proc_unreadable_and_hidden_stats() {
         |_| (42, None),
     ));
 }
+
+#[test]
+fn kill_group_refuses_the_callers_group() {
+    // Signal zero only checks permissions, even if the guard regresses.
+    // SAFETY: getpgrp takes no arguments and always succeeds.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let own = unsafe { libc::getpgrp() };
+    for group in [0, own] {
+        let err = super::kill_group(group, 0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+}

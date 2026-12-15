@@ -263,6 +263,7 @@ async fn dispatch_slash_command(
         "/steer" => handle_steer_command(app, args),
         "/btw" => handle_btw_command(app, args),
         "/review" => review_command::handle_review_command(app, args),
+        "/refine" => settings_commands::handle_refine_command(app, args),
         "/subgoal" => handle_subgoal_command(app, args),
         "/sethome" => handle_sethome_command(app, args),
         "/mute" => {
@@ -368,8 +369,18 @@ async fn dispatch_slash_command(
         "/background" => handle_background_command(app, args),
         "/mouse" => handle_mouse_command(app, args),
         "/verbose" => handle_verbose_command(app),
+        "/statusbar"
+            if args
+                .first()
+                .is_some_and(|a| a.eq_ignore_ascii_case("battery")) =>
+        {
+            settings_commands::handle_battery_command(app, &args[1..])
+        }
         "/statusbar" => handle_statusbar_command(app),
+        "/battery" => settings_commands::handle_battery_command(app, args),
         "/yolo" => handle_yolo_command(app),
+        "/approvals" => settings_commands::handle_approvals_command(app, args),
+        "/autoprune" => settings_commands::handle_autoprune_command(app, args),
         "/browser" => handle_browser_command(app, args).await,
         "/reasoning" => handle_reasoning_command(app, args),
         "/raw" => handle_raw_command(app, args),

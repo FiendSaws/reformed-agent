@@ -565,9 +565,13 @@ fn try_switch_model_or_emit_failure(app: &mut App, provider_model: &str) -> bool
         Err(err) => {
             emit_command_output(
                 app,
-                format!(
-                    "Model switch to {} failed ({}); staying on {}.",
-                    provider_model, err, previous_model
+                hermes_config::i18n::t(
+                    "gateway.model.err_switch_failed",
+                    &[
+                        ("model", &provider_model),
+                        ("error", &err),
+                        ("current", &previous_model),
+                    ],
                 ),
             );
             false
@@ -633,7 +637,10 @@ async fn pick_model_for_provider(
     let title = format!("Select {} model ({} available)", provider, labels.len());
     let pick = run_model_picker_select(app, &title, &labels, default_index);
     if !pick.confirmed || pick.index >= filtered_models.len() {
-        emit_command_output(app, "Model switch cancelled.");
+        emit_command_output(
+            app,
+            hermes_config::i18n::t("cli.model.switch_cancelled", &[]),
+        );
         return Ok(false);
     }
     let provider_model = format!("{}:{}", provider, filtered_models[pick.index].trim());

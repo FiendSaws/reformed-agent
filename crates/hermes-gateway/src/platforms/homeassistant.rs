@@ -523,7 +523,7 @@ impl HaInner {
     async fn connect(&self) -> Result<WsStream, GatewayError> {
         let handshake = async {
             let url = websocket_url(&self.config.base_url);
-            let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str())
+            let (mut ws, _) = hermes_tools::tls::connect_ws_with_platform_tls(url.as_str(), None)
                 .await
                 .map_err(|e| GatewayError::ConnectionFailed(format!("HA WebSocket: {e}")))?;
             let msg = recv_json(&mut ws).await?;

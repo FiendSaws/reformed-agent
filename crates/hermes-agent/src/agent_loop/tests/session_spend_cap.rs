@@ -256,3 +256,85 @@ async fn a_session_already_at_its_cap_makes_no_request() {
         assert_eq!(refused.session_cost_usd, Some(0.0));
     }
 }
+
+struct PartialUsageStallProvider;
+
+#[async_trait::async_trait]
+impl LlmProvider for PartialUsageStallProvider {
+    async fn chat_completion(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolSchema],
+        _max_tokens: Option<u32>,
+        _temperature: Option<f64>,
+        _model: Option<&str>,
+        _extra_body: Option<&serde_json::Value>,
+    ) -> Result<hermes_core::LlmResponse, AgentError> {
+        unreachable!("test exercises streaming interrupt path")
+    }
+
+    fn chat_completion_stream(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolSchema],
+        _max_tokens: Option<u32>,
+        _temperature: Option<f64>,
+        _model: Option<&str>,
+        _extra_body: Option<&serde_json::Value>,
+    ) -> futures::stream::BoxStream<'static, Result<StreamChunk, AgentError>> {
+        use futures::StreamExt;
+        let chunk = Ok(StreamChunk {
+            delta: Some(hermes_core::StreamDelta {
+                content: Some("partial".to_string()),
+                tool_calls: None,
+                extra: None,
+            }),
+            finish_reason: None,
+            usage: Some(six_milli_dollar_usage()),
+        });
+        futures::stream::once(async move { chunk })
+            .chain(futures::stream::pending())
+            .boxed()
+    }
+}
+
+#[tokio::test]
+async fn a_stream_interrupt_propagates_budget_charge_failure() {
+    let home = tempfile::tempdir().unwrap();
+    let store = crate::SessionPersistence::new(home.path());
+    assert_eq!(store.session_spend_usd("fixture").unwrap(), 0.0);
+    let conn = rusqlite::Connection::open(store.db_path()).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_charge BEFORE UPDATE OF spent_usd ON sessions
+        BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;",
+    )
+    .unwrap();
+    let mut config = AgentConfig {
+        model: "anthropic:claude-haiku-5-5".to_string(),
+        session_id: Some("fixture".into()),
+        skip_memory: true,
+        skip_context_files: true,
+        max_cost_usd: Some(0.05),
+        ..AgentConfig::default()
+    };
+    let _isolated = isolate_route_learning_home(&mut config);
+    let agent = AgentLoop::new(
+        config,
+        Arc::new(ToolRegistry::new()),
+        Arc::new(PartialUsageStallProvider),
+    )
+    .with_session_budget_root(home.path().into());
+    let interrupt = agent.interrupt.clone();
+    let err = agent
+        .run_stream(
+            vec![Message::user("interrupt with usage")],
+            None,
+            Some(Box::new(move |_| interrupt.interrupt(None))),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("synthetic write failure"),
+        "expected budget charge failure on stream interrupt, got: {err}"
+    );
+}

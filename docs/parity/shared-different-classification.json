@@ -296,6 +296,13 @@
       "ticket": 3524
     },
     {
+      "path": "optional-skills/software-development",
+      "classification": "intentional_divergence",
+      "owner": "yungSNAT",
+      "ticket": 3524,
+      "rationale": "Folder entry for the parity matrix, which lists this folder among those that differ most. Its rows keep the classification of the optional-skills entry: Optional skill catalog content is curated locally; Reformed Agent tracks runtime parity through native skill-loader contracts instead of vendoring every upstream Python skill implementation."
+    },
+    {
       "classification": "intentional_divergence",
       "owner": "yungSNAT",
       "path": "optional-skills/web-development",
@@ -1643,15 +1650,6 @@
       "ticket": 25
     },
     {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_complete_path_at_filter.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added 7 path-completion cases (remote-backend completion, leading slash, fuzzy matching outside a git repository) and removed 10. No Rust test for these completion cases was found. Deferred until compared.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
       "classification": "intentional_divergence",
       "owner": "sheawinkler",
       "path": "tests/gateway/test_config_cwd_bridge.py",
@@ -1680,29 +1678,11 @@
       "ticket": 25
     },
     {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_goal_max_turns_config.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added test_goal_command_slow_db_init_still_persists. Whether the Rust /goal command persists when the session database is slow to open was not established. Deferred until compared.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
       "classification": "intentional_divergence",
       "owner": "sheawinkler",
       "path": "tests/gateway/test_media_extraction.py",
       "rationale": "Upstream Python gateway test intent is superseded by Rust-native gateway runtime contracts. Existing Rust coverage spans access policy, DM pairing/auth fallback, command handling, sessions, status/usage/compression, platform adapters, media extraction, webhooks, delivery routing, hooks, approvals, voice, and streaming consumers. This tranche adds bounded platform message-id redelivery suppression, definitive streaming final-response delivery before deferred messages, and asynchronous /background and /btw result/error notifications to the origin chat, covered by hermes-gateway unit and primary-platform contract tests.",
       "ticket": 25
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_notice_delivery.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream removed 2 test cases in its suite-wide pruning (39975613) and added none, and the kept case now expects a private notice's thread metadata to carry the author's user_id (upstream's per-turn identity stamp). No Rust code matches notice_delivery or private_notice under crates/, so the private notice path was not compared. Deferred until compared with the Rust gateway's notice delivery.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
     },
     {
       "classification": "intentional_divergence",
@@ -1712,74 +1692,11 @@
       "ticket": 25
     },
     {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_pre_gateway_dispatch.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added 13 cases on webhook and relay admission (the pre-dispatch hook fires once at ingress, resends and rewritten deliveries keep or refuse their admission) and removed 4. Rust has no equivalent admission records. Deferred until ported.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_running_agent_session_toggles.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added test_fresh_ancient_turn_remains_controllable and removed 3 cases. Not compared with the Rust session toggles. Deferred until compared.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_runtime_footer.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added 8 runtime-footer cases (turn latency and an opt-in served-model field) and removed 14. No Rust footer renders latency. Deferred until ported.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_safe_adapter_disconnect.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added test_safe_disconnect_detaches_cancellation_swallowing_disconnect. Not compared with Rust adapter shutdown. Deferred until compared.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_session_model_reset.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream removed 2 cases and now checks that /new clears the session's reasoning override while other sessions keep theirs. No Rust code names a per-session reasoning override. Deferred until compared.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_shared_group_sender_prefix.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream now includes the Slack author's mention in a shared thread's sender prefix. No Rust code adds it. Deferred until ported.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
       "classification": "intentional_divergence",
       "owner": "sheawinkler",
       "path": "tests/gateway/test_ssl_certs.py",
       "rationale": "Upstream Python gateway test intent is superseded by Rust-native gateway runtime contracts. Existing Rust coverage spans access policy, DM pairing/auth fallback, command handling, sessions, status/usage/compression, platform adapters, media extraction, webhooks, delivery routing, hooks, approvals, voice, and streaming consumers. This tranche adds bounded platform message-id redelivery suppression, definitive streaming final-response delivery before deferred messages, and asynchronous /background and /btw result/error notifications to the origin chat, covered by hermes-gateway unit and primary-platform contract tests.",
       "ticket": 25
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_steer_command.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added cases where /steer reaches a long-running turn and where a steer with media queues the whole event. No Rust code queues a steer's media. Deferred until ported.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
     },
     {
       "classification": "intentional_divergence",
@@ -1794,33 +1711,6 @@
       "path": "tests/gateway/test_transcript_offset.py",
       "rationale": "Upstream Python gateway test intent is superseded by Rust-native gateway runtime contracts. Existing Rust coverage spans access policy, DM pairing/auth fallback, command handling, sessions, status/usage/compression, platform adapters, media extraction, webhooks, delivery routing, hooks, approvals, voice, and streaming consumers. This tranche adds bounded platform message-id redelivery suppression, definitive streaming final-response delivery before deferred messages, and asynchronous /background and /btw result/error notifications to the origin chat, covered by hermes-gateway unit and primary-platform contract tests.",
       "ticket": 25
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_unknown_command.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added cases for /egress status and for running a synchronous plugin command off the event loop, and removed 7 command-hook cases. /egress is not ported (slash allowlist). Deferred until ported.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_webhook_signature_rate_limit.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream now answers a bad webhook signature with the 404 an unknown route gets, so route names cannot be probed, and removed 2 rate-limit cases. Since PR #164 Rust gives a bad signature the unknown-route reply (crates/hermes-gateway/src/platforms/webhook.rs, test a_bad_signature_reads_as_an_unknown_route), with an empty body where upstream's says 'Unknown route'. Rust checks the signature before the rate limit, but no Rust test sends more bad requests than the limit as upstream's remaining case does. Deferred until that case has a Rust test.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
-    },
-    {
-      "classification": "deferred",
-      "owner": "yungSNAT",
-      "path": "tests/gateway/test_yolo_command.py",
-      "ticket": 3524,
-      "rationale": "Compared b51fbc73 with v0.23.2: upstream added 3 cases on /yolo persistence (it survives a gateway restart, dies at the session boundary, and a revocation outlives the next turn). Not compared with the Rust /yolo handling. Deferred until compared.",
-      "ledger": "R2338",
-      "review_date": "2027-02-18"
     },
     {
       "classification": "intentional_divergence",

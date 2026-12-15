@@ -76,6 +76,7 @@ include!("tests/patterns.rs");
 include!("tests/command_lines.rs");
 include!("tests/expansions.rs");
 include!("tests/shell_differential.rs");
+include!("tests/approval_mode.rs");
 
 #[test]
 fn covers_empty_keys_yolo_toggle_tirith_persist_cron_and_authority_branches() {

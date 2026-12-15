@@ -15,9 +15,9 @@ website/
 skills/
 # Optional skills carried from upstream; awaiting a keep-or-port decision.
 optional-skills/
-# Plugins carried from upstream; awaiting a keep-or-port decision.
+# Optional upstream and portable plugin reference assets (not Rust runtime dependencies); reassess after portable plugin PRs land.
 plugins/
-# Legacy upstream tests used as parity references; awaiting a port decision.
+# Active CI governance and skill-script tests (11 files) plus Rust parity fixtures.
 tests/
 # Install, packaging and sync scripts; awaiting a port decision.
 scripts/

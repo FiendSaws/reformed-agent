@@ -179,7 +179,7 @@ fn run_git_capped_and_child_group_terminate_descendants() {
     let fb_start = std::time::Instant::now();
     drop(ChildGroup {
         child: Some(fallback),
-        pgid: -1,
+        pgid: 0,
     });
     assert!(fb_start.elapsed() < Duration::from_secs(2));
     let mut empty = ChildGroup {

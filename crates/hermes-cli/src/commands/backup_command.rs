@@ -272,7 +272,7 @@ fn create(home: &Path, label: &str) -> io::Result<String> {
     if files.is_empty() {
         let _ = fs::remove_dir_all(&staging);
         return Ok(match failed.as_slice() {
-            [] => "No state files found to snapshot.".into(),
+            [] => hermes_config::i18n::t("cli.commands.snapshot.nothing_to_snapshot", &[]),
             _ => format!(
                 "Snapshot aborted: no files captured; these files could not be copied: {}",
                 failed.join(", ")

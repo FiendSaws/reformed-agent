@@ -311,6 +311,16 @@ pub struct HermesMcpServe {
     server_version: String,
 }
 
+/// The 4 MCP behaviour hints a host reads before it calls a tool.
+fn hints(read_only: bool, destructive: bool, idempotent: bool, open_world: bool) -> Value {
+    json!({
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": open_world,
+    })
+}
+
 impl HermesMcpServe {
     pub fn new(session_store: Arc<dyn SessionStore>) -> Self {
         Self {
@@ -351,6 +361,7 @@ impl HermesMcpServe {
             json!({
                 "name": "session_list",
                 "description": "List active Hermes conversations/sessions.",
+                "annotations": hints(true, false, true, false),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -363,6 +374,7 @@ impl HermesMcpServe {
             json!({
                 "name": "session_read",
                 "description": "Read recent messages from a session.",
+                "annotations": hints(true, false, true, false),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -375,6 +387,8 @@ impl HermesMcpServe {
             json!({
                 "name": "session_send",
                 "description": "Send a message into a session.",
+                // The message reaches an agent and the chat platform its session is on.
+                "annotations": hints(false, false, false, true),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -387,6 +401,7 @@ impl HermesMcpServe {
             json!({
                 "name": "events_poll",
                 "description": "Poll for new events since a cursor.",
+                "annotations": hints(true, false, true, false),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -399,6 +414,7 @@ impl HermesMcpServe {
             json!({
                 "name": "events_wait",
                 "description": "Long-poll for the next event. Blocks until event or timeout.",
+                "annotations": hints(true, false, true, false),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -411,6 +427,8 @@ impl HermesMcpServe {
             json!({
                 "name": "approve",
                 "description": "Approve a pending permission request.",
+                // Approval releases a held action, which may change or delete anything.
+                "annotations": hints(false, true, true, true),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -422,6 +440,7 @@ impl HermesMcpServe {
             json!({
                 "name": "deny",
                 "description": "Deny a pending permission request.",
+                "annotations": hints(false, false, true, false),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -783,6 +802,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["count"], 1);
+    }
+
+    #[test]
+    fn every_tool_states_whether_it_reads_changes_or_reaches_outside() {
+        let serve = HermesMcpServe::new(Arc::new(InMemorySessionStore::new()));
+        let hint = |tool: &Value, name: &str| tool["annotations"][name].as_bool().unwrap();
+        let mut writers = Vec::new();
+        for tool in serve.tool_definitions() {
+            assert!(hint(&tool, "idempotentHint") || tool["name"] == "session_send");
+            if !hint(&tool, "readOnlyHint") {
+                writers.push((
+                    tool["name"].as_str().unwrap().to_owned(),
+                    hint(&tool, "destructiveHint"),
+                    hint(&tool, "openWorldHint"),
+                ));
+            } else {
+                assert!(!hint(&tool, "destructiveHint") && !hint(&tool, "openWorldHint"));
+            }
+        }
+        assert_eq!(
+            writers,
+            [
+                ("session_send".to_owned(), false, true),
+                ("approve".to_owned(), true, true),
+                ("deny".to_owned(), false, false),
+            ]
+        );
     }
 
     #[tokio::test]

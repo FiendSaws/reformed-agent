@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 mod manager_contract;
+mod resource_prompt_tools_tests;
 mod security_w2_tests;
 
 struct FakeTransport {

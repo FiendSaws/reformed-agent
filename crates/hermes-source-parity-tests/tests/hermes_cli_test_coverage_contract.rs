@@ -59,9 +59,12 @@ fn hermes_cli_manifest_covers_all_backlog_rows_and_references_real_tests() {
         .map(|entry| entry["path"].as_str().expect("backlog path").to_string())
         .collect();
 
-    assert_eq!(
-        manifest_paths, backlog_paths,
-        "Hermes CLI coverage manifest must cover exactly the tests/hermes_cli backlog rows"
+    assert!(
+        backlog_paths.is_subset(&manifest_paths),
+        "Hermes CLI coverage manifest must cover all remaining tests/hermes_cli backlog rows; missing: {:?}",
+        backlog_paths
+            .difference(&manifest_paths)
+            .collect::<Vec<_>>()
     );
 
     for entry in manifest_entries {

@@ -1,4 +1,4 @@
-import {execSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Options as DocsOptions} from '@docusaurus/plugin-content-docs';
 import type {UserThemeConfig} from '@docusaurus/theme-common';
@@ -13,7 +13,7 @@ const isProd = process.env.NODE_ENV === 'production';
 function builtCommit(): string {
   if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA;
   try {
-    return execSync('git rev-parse HEAD', {encoding: 'utf8'}).trim();
+    return execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   } catch {
     return '';
   }

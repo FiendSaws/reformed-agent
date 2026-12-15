@@ -243,7 +243,9 @@ impl ChildGroup {
 
     fn kill_group(&mut self) -> bool {
         let pgid = std::mem::replace(&mut self.pgid, 0);
-        std::num::NonZeroI32::new(pgid).is_some_and(|pid| {
+        let group = std::num::NonZeroI32::new(pgid)
+            .filter(|pid| hermes_core::subprocess::validate_signal_group(pid.get()).is_ok());
+        group.is_some_and(|pid| {
             // SAFETY: `pid` is the child's dedicated process group from `setpgid(0, 0)`.
             // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
             unsafe { libc::killpg(pid.get(), libc::SIGKILL) == 0 }

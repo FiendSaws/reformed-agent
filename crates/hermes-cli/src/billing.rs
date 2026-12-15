@@ -341,14 +341,19 @@ impl NousBillingClient {
     pub fn from_auth_store() -> Result<Self, BillingError> {
         let state = read_nous_auth_state()
             .map_err(|e| BillingError::auth(e.to_string()))?
-            .ok_or_else(|| BillingError::auth("Not logged into Nous Portal."))?;
+            .ok_or_else(|| {
+                BillingError::auth(hermes_config::i18n::t("cli.billing.not_logged_in", &[]))
+            })?;
         Self::from_state(&state)
     }
 
     pub fn from_state(state: &NousAuthState) -> Result<Self, BillingError> {
         let access_token = state.access_token.trim();
         if access_token.is_empty() {
-            return Err(BillingError::auth("Not logged into Nous Portal."));
+            return Err(BillingError::auth(hermes_config::i18n::t(
+                "cli.billing.not_logged_in",
+                &[],
+            )));
         }
         let portal_base_url = resolve_portal_base_url(Some(state));
         let client = reqwest::Client::builder()
@@ -988,7 +993,7 @@ pub fn render_billing_limit(state: &BillingState) -> String {
     if !state.logged_in {
         return render_billing_state(state);
     }
-    let mut out = "Monthly spend limit".to_string();
+    let mut out = hermes_config::i18n::t("cli.billing.monthly_spend_limit", &[]);
     match &state.monthly_cap {
         Some(cap) => out.push_str(&format!("\n{}", render_monthly_cap(cap))),
         None => out.push_str("\nNo monthly cap data available."),
@@ -1012,9 +1017,9 @@ fn render_monthly_cap(cap: &MonthlyCap) -> String {
         .map(format_money)
         .unwrap_or_else(|| "-".to_string());
     let default = if cap.is_default_ceiling {
-        " (default ceiling)"
+        hermes_config::i18n::t("cli.billing.default_ceiling_suffix", &[])
     } else {
-        ""
+        String::new()
     };
     let bar = billing_usage_bar(
         cap.spent_this_month_usd.as_deref(),

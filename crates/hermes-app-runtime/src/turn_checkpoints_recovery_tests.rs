@@ -227,6 +227,47 @@ fn cold_start_recovery_validates_persisted_boundary_and_drift_preserves_external
 }
 
 #[test]
+fn pending_revert_at_a_filesystem_root_keeps_the_journal_and_history() {
+    let repo = tempfile::tempdir().unwrap();
+    let journals = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let mut coord = TurnCheckpointCoordinator::new(
+        repo.path(),
+        journals.path(),
+        "sess-root",
+        CheckpointLimits::default(),
+    )
+    .unwrap();
+    coord.capture_turn_checkpoint("t1", 2, &[]).unwrap();
+    coord.capture_turn_checkpoint("t2", 4, &[]).unwrap();
+
+    // Model an older journal without creating a Git repository at a real root.
+    coord.worktree_root = PathBuf::from(std::path::MAIN_SEPARATOR_STR);
+    for entry in &mut coord.entries {
+        entry.record.worktree_root = coord.worktree_root.clone();
+    }
+    coord.persist_index(None).unwrap();
+    let journal = RevertJournal {
+        session_id: coord.session_id.clone(),
+        target_turn_id: "t1".into(),
+        target_message_count: 2,
+        effective_paths: Vec::new(),
+        target_record: coord.entries[0].record.clone(),
+        pre_revert_backup: coord.entries[1].record.clone(),
+        state: RevertJournalState::Pending,
+    };
+    bind_pending_journal_for_test(&coord, &journal);
+    let files = [coord.manifest_path(), coord.journal_path()];
+    let snapshot = || files.each_ref().map(|p| fs::read(p).unwrap());
+    let before = snapshot();
+    assert!(matches!(
+        coord.recover_interrupted_revert(0, |_| panic!("history must stay intact")),
+        Err(TurnCheckpointError::Checkpoint(message)) if message.contains("filesystem root")
+    ));
+    assert_eq!(snapshot(), before);
+}
+
+#[test]
 fn pending_rollback_deduplicates_paths_and_enforces_budgets_and_submodules() {
     let repo = tempfile::tempdir().expect("repo tempdir");
     let journals = tempfile::tempdir().expect("journal tempdir");

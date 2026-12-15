@@ -1704,5 +1704,6 @@ note the fixtures"));
     mod backup_contract;
     mod runtime_parity_ops;
     mod skill_model_policy;
+    mod settings_commands_contract;
 
 }

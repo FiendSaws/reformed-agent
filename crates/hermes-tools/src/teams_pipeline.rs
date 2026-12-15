@@ -1216,7 +1216,10 @@ pub fn build_summary_prompt(
 pub fn render_summary_markdown(payload: &TeamsMeetingSummaryPayload) -> String {
     fn list_or_none(items: &[String]) -> Vec<String> {
         if items.is_empty() {
-            vec!["- None".into()]
+            vec![format!(
+                "- {}",
+                hermes_config::i18n::t("platform.teams.summary.none_item", &[])
+            )]
         } else {
             items.iter().map(|item| format!("- {item}")).collect()
         }
@@ -1227,21 +1230,33 @@ pub fn render_summary_markdown(payload: &TeamsMeetingSummaryPayload) -> String {
             payload
                 .title
                 .clone()
-                .unwrap_or_else(|| format!("Meeting {}", payload.meeting_ref.meeting_id))
+                .unwrap_or_else(|| hermes_config::i18n::t(
+                    "platform.teams.summary.title",
+                    &[("meeting_id", &payload.meeting_ref.meeting_id)],
+                ))
         ),
         "".into(),
-        "## Summary".into(),
+        format!(
+            "## {}",
+            hermes_config::i18n::t("platform.teams.summary.heading", &[])
+        ),
         payload
             .summary
             .clone()
-            .unwrap_or_else(|| "No summary available.".into()),
+            .unwrap_or_else(|| hermes_config::i18n::t("platform.teams.summary.empty", &[])),
         "".into(),
         "## Key Decisions".into(),
     ];
     lines.extend(list_or_none(&payload.key_decisions));
     lines.extend(["".into(), "## Action Items".into()]);
     lines.extend(list_or_none(&payload.action_items));
-    lines.extend(["".into(), "## Risks".into()]);
+    lines.extend([
+        "".into(),
+        format!(
+            "## {}",
+            hermes_config::i18n::t("platform.teams.summary.risks", &[])
+        ),
+    ]);
     lines.extend(list_or_none(&payload.risks));
     lines.extend([
         "".into(),

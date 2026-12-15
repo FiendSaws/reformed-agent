@@ -16,6 +16,11 @@ use std::{
 use hermes_core::{AgentError, AgentResult, Message, MessageRole};
 use jiff::{SignedDuration, Timestamp};
 
+mod request_usage;
+pub use request_usage::{RequestUsageRecord, SessionUsageSummary};
+mod transcript_paging;
+pub use transcript_paging::{BackwardTranscriptPage, TranscriptMessageRow};
+
 // ---------------------------------------------------------------------------
 // SessionPersistence
 // ---------------------------------------------------------------------------
@@ -923,7 +928,22 @@ impl SessionPersistence {
             CREATE TABLE IF NOT EXISTS state_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT
-            );",
+            );
+
+            CREATE TABLE IF NOT EXISTS request_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                provider TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_request_usage_session
+                ON request_usage(session_id, id);",
         )
         .map_err(|e| AgentError::Io(format!("Failed to create tables: {e}")))?;
 

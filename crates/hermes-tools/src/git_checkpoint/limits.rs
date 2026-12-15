@@ -410,6 +410,27 @@ pub(crate) fn run_git_checked(
     Ok(out.stdout)
 }
 
+/// Returns `true` when `path` is a platform-native filesystem root (`/` on Unix
+/// or a drive / UNC root such as `C:\`, `\\?\C:\`, `\\server\share` on Windows).
+pub(crate) fn is_filesystem_root(path: &Path) -> bool {
+    path.has_root() && path.parent().is_none()
+}
+
+pub(super) fn checked_worktree_path(path: &Path) -> Result<PathBuf, CheckpointError> {
+    // Reject literal UNC roots before a network lookup. Use the resolved path
+    // so retargeting a caller's symlink cannot redirect subsequent reads.
+    if !is_filesystem_root(path) {
+        let resolved = path.canonicalize()?;
+        if !is_filesystem_root(&resolved) {
+            return Ok(resolved);
+        }
+    }
+    Err(CheckpointError::InvalidPath(format!(
+        "refusing to checkpoint filesystem root: {}",
+        path.display()
+    )))
+}
+
 /// Resolves canonical absolute worktree root, Git dir, common Git dir and HEAD OID,
 /// distinguishing a genuinely unborn repository from corrupt refs or operational failures.
 pub(crate) fn resolve_worktree_info(
@@ -417,7 +438,8 @@ pub(crate) fn resolve_worktree_info(
     hooks_dir: &Path,
     deadline: Instant,
 ) -> Result<WorktreeInfo, CheckpointError> {
-    let mut top_cmd = hardened_git_cmd(worktree_root, hooks_dir, None)?;
+    let worktree_root = checked_worktree_path(worktree_root)?;
+    let mut top_cmd = hardened_git_cmd(&worktree_root, hooks_dir, None)?;
     top_cmd.args([
         "rev-parse",
         "--path-format=absolute",
@@ -432,7 +454,7 @@ pub(crate) fn resolve_worktree_info(
     let text = String::from_utf8(raw.stdout)
         .map_err(|_| CheckpointError::GitFailed("non-UTF-8 rev-parse output".into()))?;
     let mut lines = text.lines();
-    let top = PathBuf::from(lines.next().ok_or(CheckpointError::NotAGitRepo)?.trim());
+    let top = checked_worktree_path(Path::new(lines.next().ok_or(CheckpointError::NotAGitRepo)?))?;
     let git_dir = PathBuf::from(lines.next().ok_or(CheckpointError::NotAGitRepo)?.trim());
     let common_dir = PathBuf::from(lines.next().ok_or(CheckpointError::NotAGitRepo)?.trim());
     let mut head_cmd = hardened_git_cmd(&top, hooks_dir, None)?;

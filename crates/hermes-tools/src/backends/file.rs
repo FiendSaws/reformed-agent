@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::tools::file::{file_edit_lock, PatchBackend, SearchBackend};
 use hermes_core::ToolError;
 
+mod nearest;
 pub(crate) mod v4a_apply;
 
 // ---------------------------------------------------------------------------
@@ -418,9 +419,10 @@ impl PatchBackend for LocalPatchBackend {
             // Simple replace all occurrences
             if !content.contains(old_string) {
                 return Err(ToolError::ExecutionFailed(format!(
-                    "Could not find '{}' in '{}'",
+                    "Could not find '{}' in '{}'{}",
                     &old_string[..old_string.floor_char_boundary(100)],
-                    path
+                    path,
+                    nearest::readable_span_hint(&target_path, content, old_string).await
                 )));
             }
             let new_content = content.replace(old_string, new_string);
@@ -439,8 +441,9 @@ impl PatchBackend for LocalPatchBackend {
             }
             let Some(found) = Self::fuzzy_find(content, old_string) else {
                 return Err(ToolError::ExecutionFailed(format!(
-                    "Could not find a match for the specified text in '{}'",
-                    path
+                    "Could not find a match for the specified text in '{}'{}",
+                    path,
+                    nearest::readable_span_hint(&target_path, content, old_string).await
                 )));
             };
             let mut new_content = String::with_capacity(content.len());

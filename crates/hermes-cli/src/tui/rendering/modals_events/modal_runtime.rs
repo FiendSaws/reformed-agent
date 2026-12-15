@@ -462,9 +462,13 @@ async fn process_modal_confirm(state: &mut TuiState, app: &mut App) -> Result<()
             let warning = app.model_switch_preflight_warning(&provider_model);
             if let Err(err) = app.try_switch_model(&provider_model) {
                 let previous = app.current_model.clone();
-                let notice = format!(
-                    "Model switch to {} failed ({}); staying on {}.",
-                    provider_model, err, previous
+                let notice = hermes_config::i18n::t(
+                    "gateway.model.err_switch_failed",
+                    &[
+                        ("model", &provider_model),
+                        ("error", &err),
+                        ("current", &previous),
+                    ],
                 );
                 app.push_ui_assistant(notice.clone());
                 state.close_modal();

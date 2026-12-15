@@ -344,6 +344,111 @@ fn tracked_symlink_in_index_is_explicitly_rejected() {
     assert!(matches!(err, CheckpointError::SymlinkOrSpecialFile(_)));
 }
 
+#[test]
+fn filesystem_roots_including_windows_drive_roots_are_rejected_for_checkpoints() {
+    use std::path::Path;
+
+    assert!(!super::limits::is_filesystem_root(Path::new("")));
+    assert!(!super::limits::is_filesystem_root(Path::new(
+        "relative/dir"
+    )));
+    assert!(super::limits::is_filesystem_root(Path::new("/")));
+    assert!(super::limits::is_filesystem_root(Path::new("///")));
+
+    #[cfg(windows)]
+    {
+        for root in [
+            Path::new(r"C:\"),
+            Path::new("D:/"),
+            Path::new(r"\\?\C:\"),
+            Path::new(r"\\server\share"),
+            Path::new(r"\\server\share\"),
+            Path::new(r"\\?\UNC\server\share"),
+            Path::new(r"\\?\UNC\server\share\"),
+        ] {
+            assert!(
+                super::limits::is_filesystem_root(root),
+                "expected {root:?} to be detected as a filesystem root"
+            );
+            assert!(matches!(
+                super::limits::checked_worktree_path(root),
+                Err(CheckpointError::InvalidPath(_))
+            ));
+        }
+        assert!(!super::limits::is_filesystem_root(Path::new("C:")));
+        assert!(!super::limits::is_filesystem_root(Path::new(r"C:\repo")));
+        assert!(!super::limits::is_filesystem_root(Path::new(
+            r"\\server\share\repo"
+        )));
+    }
+
+    #[cfg(unix)]
+    {
+        assert!(!super::limits::is_filesystem_root(Path::new(
+            "/tmp/project"
+        )));
+        assert!(!super::limits::is_filesystem_root(Path::new(r"C:\")));
+    }
+
+    let os_root = Path::new(std::path::MAIN_SEPARATOR_STR);
+    assert!(matches!(
+        super::limits::checked_worktree_path(&os_root.join("..")),
+        Err(CheckpointError::InvalidPath(_))
+    ));
+    let err = capture_checkpoint(os_root, "s-root", "t-1", &[], &CheckpointLimits::default())
+        .expect_err("capturing a filesystem root must fail closed");
+    assert!(matches!(err, CheckpointError::InvalidPath(_)));
+}
+
+#[test]
+fn checkpoint_roots_must_resolve_to_a_non_root_directory() {
+    let repo = init_repo();
+    assert_eq!(
+        super::limits::checked_worktree_path(repo.path()).unwrap(),
+        repo.path().canonicalize().unwrap()
+    );
+    let missing = repo.path().join("missing");
+    assert!(matches!(
+        super::limits::checked_worktree_path(&missing),
+        Err(CheckpointError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound
+    ));
+    #[cfg(unix)]
+    {
+        let alias = repo.path().join("root");
+        std::os::unix::fs::symlink(repo.path(), &alias).unwrap();
+        let checked = super::limits::checked_worktree_path(&alias).unwrap();
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink("/", &alias).unwrap();
+        assert_eq!(checked, repo.path().canonicalize().unwrap());
+        assert!(matches!(
+            super::limits::checked_worktree_path(&alias),
+            Err(CheckpointError::InvalidPath(_))
+        ));
+    }
+}
+
+#[test]
+fn root_rejection_aborts_restore_before_writing() {
+    let repo = init_repo();
+    let limits = CheckpointLimits::default();
+    let record = capture_checkpoint(repo.path(), "s-root", "t-1", &[], &limits).unwrap();
+    let root = std::path::Path::new(std::path::MAIN_SEPARATOR_STR);
+    assert!(matches!(
+        restore_checkpoint(root, &record, None, None, &limits),
+        Err(CheckpointError::ProvenanceMismatch(_))
+    ));
+    // Recovery of an older journal must also refuse a root. The caller
+    // must keep the journal pending because earlier writes may have landed.
+    assert!(matches!(
+        rollback_pending_checkpoint(root, &record, &record, &[], &limits),
+        Err(CheckpointError::InvalidPath(_))
+    ));
+    assert!(matches!(
+        restore_checkpoint(&repo.path().join("missing"), &record, None, None, &limits),
+        Err(CheckpointError::Io(_))
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_fifo_is_rejected_without_blocking() {

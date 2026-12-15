@@ -1,6 +1,14 @@
+# Enable all crate features so optional modules (such as hermes-gateway platform
+# adapters gated behind default = []) are compiled and tested under single-package
+# cargo-mutants runs instead of producing false-negative misses.
+all_features = true
+
 # Mutation testing runs on Linux (ubuntu-latest); Windows-only modules are not
 # compiled or executed there and would otherwise produce false-negative misses.
 exclude_globs = [
     "crates/hermes-config/src/managed_policy/windows.rs",
     "crates/hermes-config/src/pinned_dir/windows.rs",
+    # The Linux runner has no battery hardware and cannot exercise the Windows API.
+    # Keep the sysfs and Win32 decoding, caching and status text in the mutation gate.
+    "crates/hermes-cli/src/battery/hardware.rs",
 ]

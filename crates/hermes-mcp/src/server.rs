@@ -37,6 +37,9 @@ pub struct McpToolInfo {
     pub description: Option<String>,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
+    /// Behaviour hints, for built-in tools whose code shows them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<hermes_tools::mcp_hints::ToolAnnotations>,
 }
 
 /// An MCP prompt definition.
@@ -166,6 +169,7 @@ impl McpServer {
             name: schema.name.clone(),
             description: Some(schema.description.clone()),
             input_schema,
+            annotations: hermes_tools::mcp_hints::mcp_tool_annotations(&schema.name),
         }
     }
 
@@ -760,6 +764,19 @@ mod tests {
         );
         assert_eq!(mcp.input_schema["$defs"]["Item"]["type"], "string");
         assert!(mcp.input_schema.get("definitions").is_none());
+    }
+
+    #[test]
+    fn a_listed_tool_carries_its_hints_and_an_unclassified_one_sends_none() {
+        let wire = |name: &str| {
+            let schema = ToolSchema::new(name, "Tool", JsonSchema::new("object"));
+            serde_json::to_value(McpServer::tool_schema_to_mcp(&schema)).unwrap()
+        };
+        assert_eq!(
+            wire("terminal")["annotations"],
+            json!({"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true})
+        );
+        assert!(wire("not_a_built_in").get("annotations").is_none());
     }
 
     #[test]

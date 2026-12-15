@@ -546,7 +546,7 @@ fn check_read_path_access_for(
     check_read_path_access_with(path, is_local, windows, &guard, &safety)
 }
 
-fn check_read_path_access_with(
+pub(crate) fn check_read_path_access_with(
     path: &str,
     is_local: bool,
     windows: bool,

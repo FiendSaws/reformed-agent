@@ -99,6 +99,8 @@ fn make_managed_client(
 ) -> ManagedMcpClient {
     let cached_tools = client.cached_tools().to_vec();
     let cached_resources = client.cached_resources().to_vec();
+    let supports_resources = client.supports_resources();
+    let supports_prompts = client.supports_prompts();
     let transport_type = transport_type_for_config(&client.config).to_string();
     let config = client.config.clone();
     let shared_client = Arc::new(tokio::sync::Mutex::new(client));
@@ -110,6 +112,8 @@ fn make_managed_client(
         Arc::clone(&shared_client),
         &cached_tools,
         Arc::clone(&available),
+        supports_resources,
+        supports_prompts,
     );
     let keepalive_shutdown = Arc::new(AtomicBool::new(false));
     let keepalive_task = spawn_keepalive_task(
@@ -140,6 +144,7 @@ fn stop_keepalive_task(managed: &mut ManagedMcpClient) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn register_mcp_tools_in_registry(
     registry: &ToolRegistry,
     server_name: &str,
@@ -147,6 +152,8 @@ fn register_mcp_tools_in_registry(
     client: SharedMcpClient,
     tools: &[ToolSchema],
     available: Arc<AtomicBool>,
+    supports_resources: bool,
+    supports_prompts: bool,
 ) -> Vec<String> {
     let toolset_name = mcp_toolset_name(server_name);
     let safe_server_name = sanitize_mcp_name_component(server_name);
@@ -197,6 +204,16 @@ fn register_mcp_tools_in_registry(
         );
         registered.push(registered_name);
     }
+    registered.extend(resource_prompt_tools::register_mcp_capability_tools(
+        registry,
+        server_name,
+        config,
+        client,
+        available,
+        supports_resources,
+        supports_prompts,
+        &mut seen,
+    ));
     registered
 }
 
@@ -526,9 +543,10 @@ impl McpManager {
             .clients
             .get_mut(server_name)
             .ok_or_else(|| McpError::ServerNotFound(server_name.to_string()))?;
-        let tools = {
+        let (tools, supports_resources, supports_prompts) = {
             let mut client = managed.client.lock().await;
-            client.list_tools().await?
+            let tools = client.list_tools().await?;
+            (tools, client.supports_resources(), client.supports_prompts())
         };
         deregister_mcp_tools(
             self.tool_registry.as_ref(),
@@ -542,6 +560,8 @@ impl McpManager {
             Arc::clone(&managed.client),
             &tools,
             Arc::clone(&managed.available),
+            supports_resources,
+            supports_prompts,
         );
         Ok(tools)
     }
@@ -591,10 +611,13 @@ impl McpManager {
         new_client.connect().await?;
         let tools = new_client.cached_tools().to_vec();
         let resources = new_client.cached_resources().to_vec();
-        {
+        let (supports_resources, supports_prompts) = {
+            let supports_resources = new_client.supports_resources();
+            let supports_prompts = new_client.supports_prompts();
             let mut client = managed.client.lock().await;
             *client = new_client;
-        }
+            (supports_resources, supports_prompts)
+        };
         deregister_mcp_tools(
             self.tool_registry.as_ref(),
             std::mem::take(&mut managed.registered_tools),
@@ -611,6 +634,8 @@ impl McpManager {
             Arc::clone(&managed.client),
             &tools,
             Arc::clone(&managed.available),
+            supports_resources,
+            supports_prompts,
         );
 
         if let Some(err) = outcome_unknown {
@@ -662,9 +687,10 @@ impl McpManager {
             .clients
             .get_mut(server_name)
             .ok_or_else(|| McpError::ServerNotFound(server_name.to_string()))?;
-        let tools = {
+        let (tools, supports_resources, supports_prompts) = {
             let mut client = managed.client.lock().await;
-            client.list_tools().await?
+            let tools = client.list_tools().await?;
+            (tools, client.supports_resources(), client.supports_prompts())
         };
         let tool_count = tools.len();
         debug!("Re-discovered {tool_count} tools from server '{server_name}'");
@@ -680,6 +706,8 @@ impl McpManager {
             Arc::clone(&managed.client),
             &tools,
             Arc::clone(&managed.available),
+            supports_resources,
+            supports_prompts,
         );
         Ok(tools)
     }

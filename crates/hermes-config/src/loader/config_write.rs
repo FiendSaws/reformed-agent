@@ -106,6 +106,8 @@ pub fn set_user_config_value(
             })?;
         }
         update.save(&root, changed)?;
+        // The change may be `display.language`.
+        crate::i18n::reset_language_cache(home_dir);
         result.config_path = Some(config_path);
         result.config_key = Some(key.to_string());
     }

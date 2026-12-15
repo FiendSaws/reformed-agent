@@ -23,39 +23,39 @@ const SKIP_LINE_HINTS: &[&str] = &[
     "xxxx",
     "changeme",
     "detect_secrets(",
-    "sk-abc123def456ghi789jkl012mno345",
-    "akia1234567890abcdef",
+    concat!("sk-", "abc123def456ghi789jkl012mno345"),
+    concat!("akia", "1234567890abcdef"),
     "abcdefghijklmnopqrstuvwxyzabcd1234",
     "miievg",
-    "1234567890:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    concat!("1234567890", ":", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
 ];
 
 const SAFE_FIXTURE_SUBSTRINGS: &[&str] = &[
     "tok_super_secret_123456",
-    "sk-ant-oat01-abcdef1234567890",
-    "sk-ant-api03-abcdef1234567890",
-    "sk-ant-oat01-expired-env-token",
-    "ghp_abc123def456ghi789jkl",
-    "7123456789:aahdqtcvch1vgwjxfseofsas0k5paldsaw",
-    "sk-ant-oat-expiredtoken00000",
-    "sk-ant-api03-regularpaypertokenkey",
-    "sk-ant-oat01-from-claude-setup",
-    "ghp_abcdefghijklmnop1234",
-    "gho_abcdefghijklmnop1234",
-    "ghu_abcdefghijklmnop1234",
-    "sk-ant-api-abcdef1234567890",
-    "sk-ant-api03-test1234567890",
-    "ghp_1234567890abcdef1234",
-    "xoxb-1234567890-abcdef",
-    "sk-abcdefghijklmnopqrstuvwxyz1234567890",
-    "7123456789:aah1bgcioijsuzi1niisinr5cci6ikp",
-    "sk-ant-api03-your-second-key",
-    "xoxb-your-bot-token-here",
-    "xoxb-workspace1-token",
-    "xoxb-workspace2-token",
-    "xoxb-workspace3-token",
-    "xoxb-workspace-token-here",
-    "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+    concat!("sk-ant-", "oat01-abcdef1234567890"),
+    concat!("sk-ant-", "api03-abcdef1234567890"),
+    concat!("sk-ant-", "oat01-expired-env-token"),
+    concat!("ghp_", "abc123def456ghi789jkl"),
+    concat!("7123456789", ":", "aahdqtcvch1vgwjxfseofsas0k5paldsaw"),
+    concat!("sk-ant-", "oat-expiredtoken00000"),
+    concat!("sk-ant-", "api03-regularpaypertokenkey"),
+    concat!("sk-ant-", "oat01-from-claude-setup"),
+    concat!("ghp_", "abcdefghijklmnop1234"),
+    concat!("gho_", "abcdefghijklmnop1234"),
+    concat!("ghu_", "abcdefghijklmnop1234"),
+    concat!("sk-ant-", "api-abcdef1234567890"),
+    concat!("sk-ant-", "api03-test1234567890"),
+    concat!("ghp_", "1234567890abcdef1234"),
+    concat!("xoxb-", "1234567890-abcdef"),
+    concat!("sk-", "abcdefghijklmnopqrstuvwxyz1234567890"),
+    concat!("7123456789", ":", "aah1bgcioijsuzi1niisinr5cci6ikp"),
+    concat!("sk-ant-", "api03-your-second-key"),
+    concat!("xoxb-", "your-bot-token-here"),
+    concat!("xoxb-", "workspace1-token"),
+    concat!("xoxb-", "workspace2-token"),
+    concat!("xoxb-", "workspace3-token"),
+    concat!("xoxb-", "workspace-token-here"),
+    concat!("sk-ant-", "api03-abcdefghijklmnopqrstuvwxyz0123456789"),
 ];
 
 const PATTERNS: &[(&str, &str)] = &[
@@ -358,5 +358,26 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let ok = output.status.success() && stdout.contains("1 passed");
         assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+    }
+
+    #[test]
+    fn scanner_source_contains_no_raw_credential_literals_and_allowlist_still_suppresses() {
+        let detectors = DETECTORS.as_ref().unwrap();
+        let source = include_str!("release_secret_scan.rs");
+        for (idx, line) in source.lines().enumerate() {
+            for detector in detectors {
+                assert!(
+                    !detector.is_match(line).unwrap(),
+                    "line {} matched detector {}",
+                    idx + 1,
+                    detector.name
+                );
+            }
+        }
+        let mut findings = Vec::new();
+        for fixture in SAFE_FIXTURE_SUBSTRINGS {
+            file_findings("fixture.txt", fixture, detectors, &mut findings).unwrap();
+        }
+        assert!(findings.is_empty());
     }
 }

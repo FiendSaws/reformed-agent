@@ -69,7 +69,7 @@ impl CdpConnection {
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
             .max_message_size(Some(CDP_MAX_MESSAGE_BYTES))
             .max_frame_size(Some(CDP_MAX_MESSAGE_BYTES));
-        let (socket, _) = tokio_tungstenite::connect_async_with_config(ws_url, Some(config), false)
+        let (socket, _) = crate::tls::connect_ws_with_platform_tls(ws_url, Some(config))
             .await
             .map_err(|e| CdpFailure::Lost(format!("Failed to open the CDP WebSocket: {e}")))?;
         Ok(Self {

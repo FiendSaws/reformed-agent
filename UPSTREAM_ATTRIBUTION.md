@@ -10,6 +10,8 @@ The canonical upstream reference is `NousResearch/hermes-agent`.
 3. Feature parity work is tracked through explicit parity artifacts and sync workflows rather than silent code copy.
 4. Intentional divergences are documented in `docs/parity/intentional-divergence.json`.
 5. Changes made after the fork are credited to Reformed Agent's contributors and recorded in this repository's Git history.
+6. Selected portability and safety checks (including own-process-group signal guards, cross-platform filesystem-root checkpoint rejection, and single-board computer installation documentation) also draw inspiration from community Rust port work in `DonMikone/hermes-rust` (MIT License).
+7. Code adapted from hermes-rust (`DonMikone/hermes-rust`, MIT), another Rust port of Hermes Agent, is listed with its licence notice in `NOTICE`.
 
 ## Current Sync Snapshot
 

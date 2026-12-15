@@ -91,7 +91,10 @@ pub fn discord_model_picker_switch_edits(
     (
         DiscordModelPickerEdit {
             title: "Switching Model".into(),
-            description: format!("Switching to `{}`...", model_id.trim()),
+            description: hermes_config::i18n::t(
+                "platform.discord.picker.switching",
+                &[("model", &model_id.trim())],
+            ),
             clears_view: true,
         },
         DiscordModelPickerEdit {
@@ -141,7 +144,10 @@ pub fn discord_thread_create_success_message(thread_id: &str) -> String {
 }
 
 pub fn discord_thread_create_failure_message(error: &str) -> String {
-    format!("Failed to create thread: {}", error.trim())
+    hermes_config::i18n::t(
+        "platform.discord.command.thread.failed",
+        &[("error", &error.trim())],
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -67,7 +67,7 @@ hermes-source-parity-tests = { path = "crates/hermes-source-parity-tests" }
 hermes-protocol-parity-tests = { path = "crates/hermes-protocol-parity-tests" }
 
 # Async runtime
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 futures = "0.3"
 
 # Serialization
@@ -76,7 +76,7 @@ serde_json = "1"
 serde_yaml = { package = "yaml_serde", version = "0.10" }
 
 # HTTP / networking
-reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["stream", "json", "rustls", "query", "form"] }
 tokio-tungstenite = "0.29"
 
 # Error handling & logging

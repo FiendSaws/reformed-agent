@@ -725,7 +725,7 @@ pub fn handle_command(input: &str) -> GatewayCommandResult {
         }
         "/queue" | "/q" => {
             if args.is_empty() {
-                GatewayCommandResult::Reply("Usage: /queue <prompt>".to_string())
+                GatewayCommandResult::Reply(hermes_config::i18n::t("gateway.queue.usage", &[]))
             } else {
                 GatewayCommandResult::QueuePrompt {
                     prompt: args.clone(),
@@ -734,7 +734,7 @@ pub fn handle_command(input: &str) -> GatewayCommandResult {
         }
         "/steer" => {
             if args.is_empty() {
-                GatewayCommandResult::Reply("Usage: /steer <prompt>".to_string())
+                GatewayCommandResult::Reply(hermes_config::i18n::t("gateway.steer.usage", &[]))
             } else {
                 GatewayCommandResult::SteerPrompt {
                     prompt: args.clone(),

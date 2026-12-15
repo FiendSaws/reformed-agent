@@ -1,10 +1,10 @@
 # Parity Matrix
 
-Generated: `2026-12-14T02:41:33.545842+00:00`
+Generated: `2026-12-15T10:02:03.010475+00:00`
 
 ## Scope
 
-- Local ref: `HEAD` (`acc4c58c66a21387ff482445336183fdb7d95dbd`)
+- Local ref: `HEAD` (`985fc42b6d5e82fb8f5292da71b3014d50a51c8c`)
 - Upstream ref: `upstream/parity-reference` (`a6d60eda2aa6d0bf59189a79647ca8e35600a141`)
 - Merge base: `none (history divergence)`
 
@@ -13,17 +13,17 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | Metric | Value |
 | --- | ---: |
 | Commits behind local (`upstream` ancestry only) | 1 |
-| Commits ahead local (`local` ancestry only) | 2516 |
+| Commits ahead local (`local` ancestry only) | 2544 |
 | Upstream commits missing by patch-id (`git cherry local upstream`, `+`) | 1 |
 | Upstream commits represented by patch-id (`git cherry local upstream`, `-`) | 0 |
-| Local commits unique by patch-id (`git cherry upstream local`, `+`) | 2247 |
-| Files only in upstream tree | 26782 |
-| Files only in local tree | 3090 |
-| Shared files identical content | 542 |
-| Shared files different content | 1077 |
-| Total files changed (`local` vs `upstream`) | 30703 |
-| Insertions (`local` vs `upstream`) | 4963746 |
-| Deletions (`local` vs `upstream`) | 1250420 |
+| Local commits unique by patch-id (`git cherry upstream local`, `+`) | 2275 |
+| Files only in upstream tree | 27082 |
+| Files only in local tree | 2977 |
+| Shared files identical content | 528 |
+| Shared files different content | 791 |
+| Total files changed (`local` vs `upstream`) | 30611 |
+| Insertions (`local` vs `upstream`) | 5011589 |
+| Deletions (`local` vs `upstream`) | 1172527 |
 
 ## Top 40 upstream-only buckets
 
@@ -31,26 +31,26 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | --- | ---: |
 | `apps/desktop` | 5141 |
 | `contributors/emails` | 3334 |
-| `tests/gateway` | 2244 |
-| `tests/hermes_cli` | 2086 |
-| `tests/agent` | 1314 |
-| `tests/tools` | 670 |
-| `tests/tui_gateway` | 434 |
+| `tests/gateway` | 2263 |
+| `tests/hermes_cli` | 2231 |
+| `tests/agent` | 1358 |
+| `tests/tools` | 717 |
+| `tests/tui_gateway` | 440 |
 | `tests/persistence_sqlite` | 394 |
 | `ui-tui/src` | 331 |
-| `tests/e2e` | 283 |
+| `tests/e2e` | 286 |
 | `tests/contracts` | 276 |
 | `web/src` | 271 |
 | `website/i18n` | 261 |
 | `optional-skills/creative` | 229 |
 | `tests/scripts` | 222 |
-| `tests/cron` | 209 |
-| `tests/plugins` | 207 |
+| `tests/plugins` | 216 |
+| `tests/cron` | 212 |
 | `website/docs` | 204 |
 | `tests/pm` | 179 |
 | `plugins/platforms` | 175 |
 | `persistence/sqlite` | 126 |
-| `tests/acp_adapter` | 95 |
+| `tests/acp_adapter` | 97 |
 | `scripts/ci` | 90 |
 | `evals/delegation_grouping` | 89 |
 | `tests/install` | 83 |
@@ -75,18 +75,14 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | Bucket | Files |
 | --- | ---: |
 | `website/docs` | 232 |
-| `tests/hermes_cli` | 144 |
 | `ui-tui/src` | 135 |
 | `skills/creative` | 70 |
-| `tests/tools` | 46 |
-| `tests/agent` | 42 |
 | `ui-tui/packages` | 41 |
 | `optional-skills/research` | 31 |
 | `plugins/model-providers` | 28 |
 | `optional-skills/mlops` | 24 |
 | `optional-skills/creative` | 23 |
 | `plugins/platforms` | 22 |
-| `tests/gateway` | 18 |
 | `plugins/web` | 17 |
 | `optional-skills/finance` | 12 |
 | `optional-skills/productivity` | 9 |
@@ -94,15 +90,12 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | `skills/productivity` | 8 |
 | `website/static` | 8 |
 | `plugins/image_gen` | 7 |
-| `tests/skills` | 7 |
 | `optional-skills/blockchain` | 6 |
 | `plugins/browser` | 6 |
-| `tests/plugins` | 6 |
 | `optional-skills/devops` | 5 |
 | `optional-skills/mcp` | 5 |
 | `plugins/hermes-achievements` | 5 |
 | `skills/software-development` | 5 |
-| `tests/tui_gateway` | 5 |
 | `optional-skills/autonomous-ai-agents` | 4 |
 | `optional-skills/health` | 4 |
 | `optional-skills/web-development` | 4 |
@@ -114,6 +107,13 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | `skills/autonomous-ai-agents` | 3 |
 | `skills/media` | 3 |
 | `website/i18n` | 3 |
+| `optional-skills/payments` | 2 |
+| `optional-skills/software-development` | 2 |
+| `skills/research` | 2 |
+| `.gitattributes` | 1 |
+| `.github/dependabot.yml` | 1 |
+| `.gitignore` | 1 |
+| `AGENTS.md` | 1 |
 
 ## Top 40 local-only buckets
 
@@ -122,18 +122,17 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | `crates/hermes-cli` | 441 |
 | `crates/hermes-parity-tools` | 249 |
 | `crates/hermes-tools` | 245 |
-| `crates/hermes-agent` | 220 |
+| `crates/hermes-agent` | 221 |
 | `crates/hermes-desktop-gateway` | 173 |
 | `crates/hermes-gateway` | 172 |
 | `skills/creative` | 144 |
+| `crates/hermes-config` | 89 |
 | `website/docs` | 86 |
-| `crates/hermes-config` | 83 |
 | `crates/reformed-desktop` | 78 |
 | `skills/productivity` | 61 |
 | `skills/research` | 60 |
 | `docs/parity` | 58 |
-| `tests/tools` | 58 |
-| `crates/hermes-core` | 51 |
+| `crates/hermes-core` | 53 |
 | `crates/hermes-skills` | 50 |
 | `skills/mlops` | 45 |
 | `optional-skills/mlops` | 42 |
@@ -152,20 +151,21 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 | `crates/hermes-source-parity-tests` | 16 |
 | `skills/github` | 16 |
 | `plugins/memory` | 15 |
+| `.github/workflows` | 14 |
 | `crates/hermes-auth` | 13 |
 | `ui-tui/src` | 13 |
-| `.github/workflows` | 12 |
 | `crates/hermes-app-runtime` | 11 |
 | `optional-skills/creative` | 11 |
-| `tests/plugins` | 11 |
-| `tests/run_agent` | 11 |
+| `plugins/teams_pipeline` | 9 |
+| `skills/red-teaming` | 9 |
+| `skills/software-development` | 9 |
 
 ## Workstream Routing
 
 | Workstream | Issue | Name | Upstream-only | Shared-different | Risk | Effort |
 | --- | ---: | --- | ---: | ---: | --- | --- |
-| `WS8` | #12 | Compatibility and divergence policy | 14549 | 18 | critical | XL |
-| `WS6` | #10 | Tests and CI parity | 9450 | 289 | critical | XL |
+| `WS8` | #12 | Compatibility and divergence policy | 14547 | 20 | critical | XL |
+| `WS6` | #10 | Tests and CI parity | 9752 | 1 | critical | XL |
 | `WS5` | #9 | UX parity | 1163 | 436 | critical | XL |
 | `WS4` | #8 | Skills parity | 565 | 235 | high | XL |
 | `WS3` | #7 | Tools and adapters parity | 614 | 99 | high | XL |
@@ -176,7 +176,7 @@ Generated: `2026-12-14T02:41:33.545842+00:00`
 
 - Upstream missing by patch-id: `1`
 - Upstream represented by patch-id: `0`
-- Local unique by patch-id: `2247`
+- Local unique by patch-id: `2275`
 - Intentional divergence tracked items: `27` (covered files: `2806`)
 - Merge base is absent; patch-id mapping is used as primary commit equivalence signal.
 

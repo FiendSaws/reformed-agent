@@ -323,7 +323,10 @@ pub fn extract_required_environment_variables(
                 Value::String(name) if !name.trim().is_empty() => {
                     vars.push(RequiredEnvironmentVariable {
                         name: name.trim().to_string(),
-                        prompt: Some(format!("Enter value for {}", name.trim())),
+                        prompt: Some(hermes_config::i18n::t(
+                            "cli.tui.secret_prompt",
+                            &[("var_name", &name.trim())],
+                        )),
                         help: None,
                         required_for: None,
                     });
@@ -359,7 +362,10 @@ pub fn extract_required_environment_variables(
                 }
                 vars.push(RequiredEnvironmentVariable {
                     name: name.to_string(),
-                    prompt: Some(format!("Enter value for {name}")),
+                    prompt: Some(hermes_config::i18n::t(
+                        "cli.tui.secret_prompt",
+                        &[("var_name", &name)],
+                    )),
                     help: None,
                     required_for: None,
                 });
