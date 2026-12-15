@@ -11,6 +11,7 @@ fn missing_home_reports_zero_usage_in_text_and_json() {
     let text = handle(&missing, &[]);
     assert!(text.contains("0 B across 0 file(s)"));
     assert!(text.contains("Expired temp uploads (>86400s): 0 B (0 file(s))"));
+    assert!(!text.contains("Skipped "));
 
     let raw = handle(&missing, &["--json"]);
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -82,6 +83,8 @@ fn categorizes_all_seven_buckets_including_sqlite_cache_and_pastes() {
         serde_json::from_str(&render_for_home(home.path(), true)).unwrap();
     assert_eq!(json["total_bytes"], 2375);
     assert_eq!(json["total_files"], 12);
+    assert_eq!(classify_top_level("hermes-backup-notes.txt"), 6);
+    assert_eq!(classify_top_level("archive.tar.gz"), 6);
 }
 
 #[test]

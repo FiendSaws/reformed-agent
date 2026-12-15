@@ -133,29 +133,40 @@ mod tests {
         ));
         std::fs::create_dir(tmp.path().join("sub")).unwrap();
 
-        let PinnedDirOpen::Opened(root) = PinnedDir::open_existing_checked(tmp.path()) else {
-            panic!("expected opened dir");
-        };
-        assert!(matches!(
-            root.open_child_dir_checked(OsStr::new("missing")),
-            PinnedDirOpen::Missing
-        ));
-        assert!(matches!(
-            root.open_child_dir_checked(OsStr::new("bad\0name")),
-            PinnedDirOpen::Other(_)
-        ));
-        assert!(matches!(
-            root.open_child_dir_checked(OsStr::new("file.txt")),
-            PinnedDirOpen::Other(_)
-        ));
-        assert!(matches!(
-            root.open_child_dir_checked(OsStr::new("sub")),
-            PinnedDirOpen::Opened(_)
-        ));
-        let stats = root.list_entries_with_stats().unwrap();
-        assert!(stats
-            .iter()
-            .any(|e| e.name == "file.txt" && e.len == 2 && !e.is_link && e.modified.is_some()));
+        let mut opened = false;
+        if let PinnedDirOpen::Opened(root) = PinnedDir::open_existing_checked(tmp.path()) {
+            opened = true;
+            assert!(matches!(
+                root.open_child_dir_checked(OsStr::new("missing")),
+                PinnedDirOpen::Missing
+            ));
+            assert!(matches!(
+                root.open_child_dir_checked(OsStr::new("bad\0name")),
+                PinnedDirOpen::Other(_)
+            ));
+            assert!(matches!(
+                root.open_child_dir_checked(OsStr::new("file.txt")),
+                PinnedDirOpen::Other(_)
+            ));
+            assert!(matches!(
+                root.open_child_dir_checked(OsStr::new("sub")),
+                PinnedDirOpen::Opened(_)
+            ));
+            let stats = root.list_entries_with_stats().unwrap();
+            assert!(stats.iter().any(|e| {
+                e.name == "file.txt" && e.len == 2 && !e.is_link && e.modified.is_some()
+            }));
+        }
+        assert!(opened);
+    }
+
+    #[test]
+    fn validate_single_os_name_rejects_empty_dots_separators_and_nul() {
+        for bad in ["", ".", "..", "a/b", "a\\b", "bad\0name"] {
+            let err = validate_single_os_name(OsStr::new(bad)).expect_err(bad);
+            assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        }
+        assert!(validate_single_os_name(OsStr::new("valid-file.txt")).is_ok());
     }
 
     #[cfg(unix)]

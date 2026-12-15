@@ -136,6 +136,7 @@ async fn cancel_between_sentences_flushes_pcm_sink_once_without_calling_finish()
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 0);
     assert_eq!(pcm.sentence_end_calls.load(Ordering::SeqCst), 1);
 
+    assert!(!pipeline.is_cancelled());
     let notified = pcm.cancel_seen.notified();
     tokio::pin!(notified);
     notified.as_mut().enable();
@@ -211,7 +212,10 @@ async fn cancel_handle_interrupts_active_audio_and_drops_queued_sentences() {
     .await
     .expect("cancel must interrupt active stream promptly")
     .unwrap();
-    cancel_task.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+        .await
+        .expect("cancel task must complete promptly")
+        .unwrap();
 
     assert!(cancel.is_cancelled());
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
@@ -262,7 +266,10 @@ async fn cancel_handle_interrupts_pending_backend_open() {
     .await
     .expect("cancel must interrupt pending stream_sentence open")
     .unwrap();
-    cancel_task.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+        .await
+        .expect("cancel task must complete promptly")
+        .unwrap();
 
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 0);
@@ -306,7 +313,10 @@ async fn cancel_handle_interrupts_blocked_pcm_sink_on_chunk() {
     .await
     .expect("cancel must interrupt blocked on_chunk promptly")
     .unwrap();
-    cancel_task.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+        .await
+        .expect("cancel task must complete promptly")
+        .unwrap();
 
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 0);
@@ -354,7 +364,10 @@ async fn cancel_handle_interrupts_pending_on_sentence_end_without_reawaiting() {
     .await
     .expect("cancel must interrupt pending on_sentence_end promptly")
     .unwrap();
-    cancel_task.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+        .await
+        .expect("cancel task must complete promptly")
+        .unwrap();
 
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 1);
@@ -394,4 +407,69 @@ async fn cancel_during_on_sentence_skips_backend_open_and_notifies_pcm_sink() {
     assert!(backend.seen_texts.lock().unwrap().is_empty());
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn cancel_outside_tokio_runtime_still_marks_cancelled() {
+    let sink = Arc::new(VecSentenceSink::new());
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink as Arc<dyn SentenceSink>)
+        .build()
+        .unwrap();
+    assert!(!pipeline.is_cancelled());
+    pipeline.cancel();
+    assert!(pipeline.is_cancelled());
+}
+
+#[tokio::test]
+async fn cancel_and_flush_waits_for_active_audio_guard_before_flushing() {
+    let sink = Arc::new(VecSentenceSink::new());
+    let pcm = Arc::new(TrackingPcmSink::new(Arc::new(Notify::new()), false));
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink as Arc<dyn SentenceSink>)
+        .with_pcm_sink(pcm.clone() as Arc<dyn PcmSink>)
+        .build()
+        .unwrap();
+
+    let guard = ActiveAudioGuard::enter(&pipeline.coord);
+    let cancel = pipeline.cancel_handle();
+    let flush_task = tokio::spawn(async move { cancel.cancel_and_flush().await });
+
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 0);
+    assert!(!flush_task.is_finished());
+
+    drop(guard);
+    tokio::time::timeout(std::time::Duration::from_secs(2), flush_task)
+        .await
+        .expect("flush must unblock once active audio guard drops")
+        .unwrap()
+        .unwrap();
+    assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn poll_force_flush_emits_pending_until_cancelled() {
+    let sink = Arc::new(VecSentenceSink::new());
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink.clone() as Arc<dyn SentenceSink>)
+        .with_buffer_config(SentenceBufferConfig {
+            min_sentence_len: 1,
+            long_flush_len: 8,
+            ..SentenceBufferConfig::default()
+        })
+        .build()
+        .unwrap();
+
+    pipeline
+        .feed(TextDelta::chunk("buffered without punctuation"))
+        .await
+        .unwrap();
+    assert!(sink.snapshot().is_empty());
+    pipeline.poll_force_flush().await.unwrap();
+    assert_eq!(sink.snapshot().len(), 1);
+
+    pipeline.cancel();
+    pipeline.poll_force_flush().await.unwrap();
+    assert_eq!(sink.snapshot().len(), 1);
 }

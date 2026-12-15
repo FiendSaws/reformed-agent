@@ -101,19 +101,17 @@ pub(crate) fn collect_storage_usage_at(
 
     match PinnedDir::open_existing_checked(home) {
         PinnedDirOpen::Opened(root) => {
-            if let Ok(entries) = root.list_entries_with_stats() {
-                for entry in entries {
-                    let name = entry.name.to_string_lossy();
-                    let idx = classify_top_level(&name);
-                    let entry_cutoff = is_temp_upload_entry(&name).then_some(cutoff).flatten();
-                    let mut totals = WalkTotals::default();
-                    walk_pinned_entry(&root, &entry, 0, entry_cutoff, &mut totals);
-                    buckets[idx].bytes = buckets[idx].bytes.saturating_add(totals.bytes);
-                    buckets[idx].files = buckets[idx].files.saturating_add(totals.files);
-                    skipped_links = skipped_links.saturating_add(totals.links);
-                    expired_bytes = expired_bytes.saturating_add(totals.expired_bytes);
-                    expired_files = expired_files.saturating_add(totals.expired_files);
-                }
+            for entry in root.list_entries_with_stats().unwrap_or_default() {
+                let name = entry.name.to_string_lossy();
+                let idx = classify_top_level(&name);
+                let entry_cutoff = is_temp_upload_entry(&name).then_some(cutoff).flatten();
+                let mut totals = WalkTotals::default();
+                walk_pinned_entry(&root, &entry, 0, entry_cutoff, &mut totals);
+                buckets[idx].bytes = buckets[idx].bytes.saturating_add(totals.bytes);
+                buckets[idx].files = buckets[idx].files.saturating_add(totals.files);
+                skipped_links = skipped_links.saturating_add(totals.links);
+                expired_bytes = expired_bytes.saturating_add(totals.expired_bytes);
+                expired_files = expired_files.saturating_add(totals.expired_files);
             }
         }
         PinnedDirOpen::Link => skipped_links = 1,
@@ -232,10 +230,8 @@ fn walk_pinned_entry(
     }
     match parent.open_child_dir_checked(&entry.name) {
         PinnedDirOpen::Opened(child) => {
-            if let Ok(children) = child.list_entries_with_stats() {
-                for child_entry in &children {
-                    walk_pinned_entry(&child, child_entry, depth + 1, expiry_cutoff, totals);
-                }
+            for child_entry in child.list_entries_with_stats().unwrap_or_default() {
+                walk_pinned_entry(&child, &child_entry, depth + 1, expiry_cutoff, totals);
             }
         }
         PinnedDirOpen::Link => totals.links = totals.links.saturating_add(1),

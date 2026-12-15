@@ -147,11 +147,18 @@ pub(super) fn finish_readdir<T>(entries: Vec<T>, err_code: i32) -> io::Result<Ve
     }
 }
 
+const EXISTING_DIR_FLAGS: libc::c_int = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+const OPENAT_DIR_FLAGS: libc::c_int =
+    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+const LOCK_FILE_FLAGS: libc::c_int =
+    libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+const READ_FILE_FLAGS: libc::c_int =
+    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+
 fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: `parent` is a valid directory fd and `c"."` is NUL-terminated.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let dup_fd = unsafe { libc::openat(parent, c".".as_ptr(), flags) };
+    let dup_fd = unsafe { libc::openat(parent, c".".as_ptr(), OPENAT_DIR_FLAGS) };
     let dup_fd = (dup_fd >= 0)
         .then_some(dup_fd)
         .ok_or_else(io::Error::last_os_error)?;
@@ -175,8 +182,11 @@ fn classify_root_open_error(path: &Path, err: io::Error) -> PinnedDirOpen {
 
 impl PinnedDir {
     pub fn open_existing(path: &Path) -> io::Result<Option<Self>> {
-        let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        match OpenOptions::new().read(true).custom_flags(flags).open(path) {
+        match OpenOptions::new()
+            .read(true)
+            .custom_flags(EXISTING_DIR_FLAGS)
+            .open(path)
+        {
             Ok(dir) => Ok(Some(Self { dir })),
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
@@ -184,24 +194,25 @@ impl PinnedDir {
     }
 
     pub fn open_existing_checked(path: &Path) -> PinnedDirOpen {
-        let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        match OpenOptions::new().read(true).custom_flags(flags).open(path) {
+        match OpenOptions::new()
+            .read(true)
+            .custom_flags(EXISTING_DIR_FLAGS)
+            .open(path)
+        {
             Ok(dir) => PinnedDirOpen::Opened(Self { dir }),
             Err(err) => classify_root_open_error(path, err),
         }
     }
 
     pub fn open_child_dir(&self, name: &str) -> io::Result<Option<Self>> {
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        let Some(dir) = openat_file(self.dir.as_raw_fd(), name, flags)? else {
+        let Some(dir) = openat_file(self.dir.as_raw_fd(), name, OPENAT_DIR_FLAGS)? else {
             return Ok(None);
         };
         Ok(Some(Self { dir }))
     }
 
     pub fn open_child_dir_checked(&self, name: &OsStr) -> PinnedDirOpen {
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        match openat_file_os(self.dir.as_raw_fd(), name, flags) {
+        match openat_file_os(self.dir.as_raw_fd(), name, OPENAT_DIR_FLAGS) {
             Ok(Some(dir)) => PinnedDirOpen::Opened(Self { dir }),
             Ok(None) => PinnedDirOpen::Missing,
             Err(err) => self.classify_child_open_error(name, err),
@@ -223,8 +234,7 @@ impl PinnedDir {
     }
 
     pub fn lock_existing_regular_file(&self, name: &str) -> io::Result<Option<File>> {
-        let flags = libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
-        let Some(file) = openat_file(self.dir.as_raw_fd(), name, flags)? else {
+        let Some(file) = openat_file(self.dir.as_raw_fd(), name, LOCK_FILE_FLAGS)? else {
             return Ok(None);
         };
         ensure_regular_file(&file)?;
@@ -266,8 +276,7 @@ impl PinnedDir {
     }
 
     pub fn read_regular_file(&self, name: &str) -> io::Result<Vec<u8>> {
-        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
-        let mut file = openat_file(self.dir.as_raw_fd(), name, flags)?
+        let mut file = openat_file(self.dir.as_raw_fd(), name, READ_FILE_FLAGS)?
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "entry disappeared"))?;
         ensure_regular_file(&file)?;
         let mut bytes = Vec::new();

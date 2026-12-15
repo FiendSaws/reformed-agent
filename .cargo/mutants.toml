@@ -2,4 +2,5 @@
 # compiled or executed there and would otherwise produce false-negative misses.
 exclude_globs = [
     "crates/hermes-config/src/managed_policy/windows.rs",
+    "crates/hermes-config/src/pinned_dir/windows.rs",
 ]
