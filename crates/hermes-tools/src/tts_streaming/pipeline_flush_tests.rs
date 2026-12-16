@@ -28,6 +28,19 @@ impl PcmSink for DelayedFlush {
 
 #[tokio::test(start_paused = true)]
 async fn dropped_waiter_preserves_the_flush_and_its_error() {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let writer = log.reopen().unwrap();
+    let logged = Arc::new(Notify::new());
+    let ready = logged.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .with_writer(move || {
+            ready.notify_one();
+            writer.try_clone().unwrap()
+        })
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
     let pcm = Arc::new(DelayedFlush::default());
     let pipeline = TtsStreamingPipeline::builder()
         .with_sentence_sink(Arc::new(VecSentenceSink::new()))
@@ -49,8 +62,10 @@ async fn dropped_waiter_preserves_the_flush_and_its_error() {
         pipeline.finish().await,
         Err(ToolError::Timeout(_))
     ));
-    // Let the scheduled background waiter observe the same error.
-    tokio::task::yield_now().await;
+    within_500ms(logged.notified(), "background flush warning").await;
+    let warning = std::fs::read_to_string(log.path()).unwrap();
+    assert!(warning.contains("could not flush cancelled TTS"));
+    assert!(warning.contains("playback"));
     assert_eq!(pcm.calls.load(Ordering::SeqCst), 1);
 }
 

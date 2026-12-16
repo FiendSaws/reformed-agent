@@ -203,6 +203,11 @@ mod tests {
         ));
         let file_path = tmp.path().join("file.txt");
         std::fs::write(&file_path, b"hi").unwrap();
+        let subsecond = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(500);
+        std::fs::File::create(tmp.path().join("subsecond"))
+            .unwrap()
+            .set_modified(subsecond)
+            .unwrap();
         let modified = SystemTime::UNIX_EPOCH - std::time::Duration::from_millis(1500);
         std::fs::File::options()
             .write(true)
@@ -210,15 +215,16 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        assert!(matches!(
-            PinnedDir::open_existing_checked(&file_path),
-            PinnedDirOpen::Other(_)
-        ));
         std::fs::create_dir(tmp.path().join("sub")).unwrap();
 
-        let mut opened = false;
-        if let PinnedDirOpen::Opened(root) = PinnedDir::open_existing_checked(tmp.path()) {
-            opened = true;
+        for path in [file_path.as_path(), tmp.path()] {
+            let opened = PinnedDir::open_existing_checked(path);
+            let PinnedDirOpen::Opened(root) = opened else {
+                assert_eq!(path, file_path);
+                assert!(matches!(opened, PinnedDirOpen::Other(_)));
+                continue;
+            };
+            assert_eq!(path, tmp.path());
             assert!(matches!(
                 root.open_child_dir_checked(OsStr::new("missing")),
                 PinnedDirOpen::Missing
@@ -236,11 +242,13 @@ mod tests {
                 PinnedDirOpen::Opened(_)
             ));
             let stats = root.list_entries_with_stats().unwrap();
+            assert!(stats
+                .iter()
+                .any(|e| e.name == "subsecond" && e.modified == Some(subsecond)));
             assert!(stats.iter().any(|e| {
                 e.name == "file.txt" && e.len == 2 && !e.is_link && e.modified == Some(modified)
             }));
         }
-        assert!(opened);
     }
 
     #[test]
