@@ -1,0 +1,161 @@
+name: SonarCloud coverage
+
+on:
+  # zizmor: ignore[dangerous-triggers] Run only main's reader. No PR code is executed here, including for forks.
+  workflow_run:
+    workflows: [CI (ready), Sonar PR coverage]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Actions run ID of a completed coverage workflow
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  analyse:
+    # Use only the workflow on main, including for fork PRs. The build has no
+    # OIDC permission. This job never runs any code from the analysed tree.
+    if: >-
+      github.repository == 'yungSNAT/reformed-agent' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      id-token: write
+    env:
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+      MODE: ${{ vars.SONAR_CI_MODE }}
+    steps:
+      - name: Check out the trusted report reader and scope
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: control
+          persist-credentials: false
+          sparse-checkout: .github/sonar
+      - name: Resolve the run against the repository and pull request
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          GITHUB_OUTPUT="$RUNNER_TEMP/target" bash control/.github/sonar/target.sh
+          if [[ -f "$RUNNER_TEMP/target" ]]; then
+            cat "$RUNNER_TEMP/target" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "::error::No eligible revision for the requested run"
+            exit 1
+          fi
+      - name: Check out the verified revision for static analysis
+        if: steps.target.outputs.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require coverage for main and Rust changes
+        id: scope
+        if: steps.target.outputs.sha
+        env:
+          SHA: ${{ steps.target.outputs.sha }}
+          COMPARISON: ${{ steps.target.outputs.comparison }}
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SHA"
+          if [[ -n "$COMPARISON" ]] && git -C source diff --quiet "$COMPARISON...HEAD" -- 'crates/*.rs' '.github/sonar/*.rs'; then
+            echo "No Rust source changes" >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [[ -n "$COMPARISON" ]]; then git -C source merge-base "$COMPARISON" HEAD > /dev/null; fi
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch only this run's Linux report
+        if: steps.scope.outputs.rust == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-rust
+          path: ${{ runner.temp }}/reports
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RUN_ID }}
+      - name: Prepare trusted settings and validate coverage before authentication
+        if: steps.target.outputs.sha
+        env:
+          RUST_CHANGED: ${{ steps.scope.outputs.rust }}
+          SHA: ${{ steps.target.outputs.sha }}
+          PR: ${{ steps.target.outputs.number }}
+          BRANCH: ${{ steps.target.outputs.branch }}
+          BASE: ${{ steps.target.outputs.base }}
+        run: |
+          set -euC
+          # Keep scanner inputs static. Never follow a contributor's links or
+          # let Cargo pick up a build wrapper from the analysed checkout.
+          git -C source ls-files --stage > "$RUNNER_TEMP/tracked"
+          if grep -Eq '^120000 |[[:space:]/]\.cargo/config(\.toml)?$' "$RUNNER_TEMP/tracked"; then
+            echo "::error::Review symlinks or Cargo overrides before analysis"
+            exit 1
+          fi
+          test ! -e source/sonar-project.properties
+          test ! -L source/sonar-project.properties
+          test ! -L source/.scannerwork
+          test ! -e source/.scannerwork
+          {
+            cat control/.sonarcloud.properties
+            echo
+            echo 'sonar.organization=equitybot'
+            echo 'sonar.projectKey=yungSNAT_reformed-agent'
+            echo 'sonar.qualitygate.wait=true'
+            echo "sonar.scm.revision=$SHA"
+            if [[ -n "$PR" ]]; then
+              echo "sonar.pullrequest.key=$PR"
+              echo "sonar.pullrequest.branch=$BRANCH"
+              echo "sonar.pullrequest.base=$BASE"
+            fi
+            if [[ "$RUST_CHANGED" == true ]]; then
+              rustc --edition 2021 -Dwarnings control/.github/sonar/report.rs -o "$RUNNER_TEMP/read-lcov"
+              "$RUNNER_TEMP/read-lcov" source "$RUNNER_TEMP/reports/coverage-rust.lcov" > "$RUNNER_TEMP/rust.lcov"
+              echo "Validated $(grep -c '^SF:' "$RUNNER_TEMP/rust.lcov") Rust files for $SHA" >> "$GITHUB_STEP_SUMMARY"
+              echo "sonar.rust.lcov.reportPaths=$RUNNER_TEMP/rust.lcov"
+            fi
+          } > source/sonar-project.properties
+      - name: Recheck the revision before authentication
+        if: steps.target.outputs.sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          GITHUB_OUTPUT="$RUNNER_TEMP/current" bash control/.github/sonar/target.sh
+          cmp "$RUNNER_TEMP/target" "$RUNNER_TEMP/current"
+      - name: Authenticate only for Reformed Agent
+        id: auth
+        if: steps.target.outputs.sha
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: yungSNAT_reformed-agent
+          export-env: 'false'
+      - name: Check the binding before submitting
+        if: steps.target.outputs.sha
+        env:
+          ORGANIZATION: ${{ steps.auth.outputs.organization }}
+          PROJECT: ${{ steps.auth.outputs.project-key }}
+        run: |
+          test "$ORGANIZATION" = equitybot
+          test "$PROJECT" = yungSNAT_reformed-agent
+          echo "Validated $PROJECT for run $RUN_ID ($MODE)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Import Rust coverage and wait for the quality gate
+        if: steps.target.outputs.sha && env.MODE == 'live'
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          projectBaseDir: source
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
+      - name: Check the measured Rust lines and any published result
+        if: steps.scope.outputs.rust == 'true'
+        env:
+          PR: ${{ steps.target.outputs.number }}
+          COMPARISON: ${{ steps.target.outputs.comparison }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: bash control/.github/sonar/measure.sh

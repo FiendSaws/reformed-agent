@@ -1,0 +1,84 @@
+name: Sonar PR coverage
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      HERMES_NO_BROWSER: "1"
+      LLVM_PROFILE_FILE_NAME: reformed-agent-%p-%b.profraw
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select Rust changes and check the coverage reader
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          READY_LOCAL: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.id == github.event.repository.id }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA...HEAD" -- .github/sonar '.github/workflows/sonar*.yml'; then
+            rustc --edition 2021 --test -Dwarnings .github/sonar/report.rs -o "$RUNNER_TEMP/report-tests"
+            "$RUNNER_TEMP/report-tests"
+            bash .github/sonar/test.sh
+          fi
+          # CI (ready) measures a merge. Reuse it only for identical trees.
+          if [[ "$READY_LOCAL" == true ]] && git merge-base --is-ancestor "$BASE_SHA" HEAD; then
+            echo 'rust=false' >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BASE_SHA...HEAD" -- 'crates/*.rs' '.github/sonar/*.rs'; then
+            echo 'rust=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" = 1
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up the workspace coverage build
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          rustup component add llvm-tools
+          git remote add upstream https://github.com/NousResearch/hermes-agent.git
+          git fetch --no-tags --depth=1 upstream \
+            "+$(tr -d '[:space:]' < docs/parity/upstream-reference.txt):refs/remotes/upstream/parity-reference"
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+            xvfb libegl1 libgl1-mesa-dri libxkbcommon-x11-0 mesa-vulkan-drivers mold clang
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        if: steps.changes.outputs.rust == 'true'
+        with:
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.150
+          fallback: none
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.changes.outputs.rust == 'true'
+        with:
+          save-if: "false"
+      - name: Measure the PR head under the workspace feature set
+        if: steps.changes.outputs.rust == 'true'
+        env:
+          REFORMED_TEST_REQUIRE_DISPLAY: '1'
+          REFORMED_TEST_REQUIRE_ENGINE: '1'
+        run: |
+          xvfb-run -a cargo llvm-cov nextest --locked --workspace --no-fail-fast \
+            --lcov --output-path coverage-rust.lcov
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.changes.outputs.rust == 'true'
+        with:
+          name: coverage-rust
+          path: coverage-rust.lcov
+          if-no-files-found: error
+          retention-days: 1
