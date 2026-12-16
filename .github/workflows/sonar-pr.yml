@@ -32,20 +32,36 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           READY_LOCAL: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.id == github.event.repository.id }}
         run: |
-          if ! git diff --quiet "$BASE_SHA...HEAD" -- .github/sonar '.github/workflows/sonar*.yml'; then
-            rustc --edition 2021 --test -Dwarnings .github/sonar/report.rs -o "$RUNNER_TEMP/report-tests"
-            "$RUNNER_TEMP/report-tests"
-            bash .github/sonar/test.sh
+          if git diff --quiet "$BASE_SHA...HEAD" -- '.github/sonar/*.rs'; then
+            reader=false
+          else
+            [[ $? == 1 ]]
+            reader=true
           fi
-          # CI (ready) measures a merge. Reuse it only for identical trees.
-          if [[ "$READY_LOCAL" == true ]] && git merge-base --is-ancestor "$BASE_SHA" HEAD; then
+          echo "reader=$reader" >> "$GITHUB_OUTPUT"
+          # Reuse a ready merge only for identical trees with no reader changes.
+          if [[ "$reader" == false && "$READY_LOCAL" == true ]] && git merge-base --is-ancestor "$BASE_SHA" HEAD; then
             echo 'rust=false' >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_SHA...HEAD" -- 'crates/*.rs' '.github/sonar/*.rs'; then
+          elif git diff --quiet "$BASE_SHA...HEAD" -- 'crates/*.rs'; then
             echo 'rust=false' >> "$GITHUB_OUTPUT"
           else
-            test "$?" = 1
+            [[ $? == 1 ]]
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Test the reader when its Rust code changes
+        if: steps.changes.outputs.reader == 'true'
+        shell: bash
+        run: |
+          rustup component add llvm-tools
+          tools="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          rustc --edition 2021 --test -Dwarnings -C instrument-coverage \
+            .github/sonar/main.rs -o "$RUNNER_TEMP/reader-tests"
+          LLVM_PROFILE_FILE="$RUNNER_TEMP/reader.profraw" "$RUNNER_TEMP/reader-tests"
+          "$tools/llvm-profdata" merge -sparse "$RUNNER_TEMP/reader.profraw" -o "$RUNNER_TEMP/reader.profdata"
+          "$tools/llvm-cov" export -format=lcov -instr-profile="$RUNNER_TEMP/reader.profdata" \
+            "$RUNNER_TEMP/reader-tests" -sources .github/sonar/*.rs |
+            sed 's|^SF:.*/\.github/sonar/|SF:.github/sonar/|' > "$RUNNER_TEMP/reader.lcov"
+          grep -q '^SF:.github/sonar/main.rs$' "$RUNNER_TEMP/reader.lcov"
       - name: Set up the workspace coverage build
         if: steps.changes.outputs.rust == 'true'
         run: |
@@ -75,8 +91,11 @@ jobs:
         run: |
           xvfb-run -a cargo llvm-cov nextest --locked --workspace --no-fail-fast \
             --lcov --output-path coverage-rust.lcov
+      - name: Include the reader's own coverage
+        if: steps.changes.outputs.reader == 'true'
+        run: cat "$RUNNER_TEMP/reader.lcov" >> coverage-rust.lcov
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.changes.outputs.rust == 'true'
+        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.reader == 'true'
         with:
           name: coverage-rust
           path: coverage-rust.lcov
