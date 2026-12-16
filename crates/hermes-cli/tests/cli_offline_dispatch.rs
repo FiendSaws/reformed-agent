@@ -65,14 +65,19 @@ async fn sessions_prune_honours_positional_and_explicit_age_cutoffs() {
 }
 
 #[tokio::test]
-async fn sessions_prune_validates_filters_without_a_sessions_directory() {
+async fn sessions_prune_validates_filters_and_distinguishes_missing_from_empty() {
     let sandbox = tempfile::tempdir().unwrap();
     let invalid = run_prune(sandbox.path(), &["--source", " "]).await;
     assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("cannot be blank"));
+    let missing = run_prune(sandbox.path(), &[]).await;
+    assert!(missing.status.success(), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("No sessions directory."));
+
+    std::fs::create_dir_all(sandbox.path().join("hermes/sessions")).unwrap();
     let empty = run_prune(sandbox.path(), &[]).await;
     assert!(empty.status.success(), "{empty:?}");
-    assert!(String::from_utf8_lossy(&empty.stdout).contains("No sessions directory."));
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("0 session(s) match."));
 }
 
 #[tokio::test]
