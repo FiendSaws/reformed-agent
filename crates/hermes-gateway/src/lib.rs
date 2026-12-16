@@ -24,6 +24,7 @@ pub mod hooks;
 pub mod markdown_split;
 pub mod media;
 pub mod mirror;
+pub mod multiplex;
 pub mod pairing;
 pub mod platforms;
 pub mod relay;
@@ -50,7 +51,10 @@ pub use hermes_core::traits::{ParseMode, PlatformAdapter};
 pub use hermes_core::types::Message;
 
 // Re-export gateway orchestrator and runtime context
-pub use gateway::{Gateway, GatewayRuntimeContext, SessionRewindHandler, SessionRewindRequest};
+pub use gateway::{
+    Gateway, GatewayRuntimeContext, SessionRewindHandler, SessionRewindRequest,
+    SessionStopContinuationHandler, StopContinuationOutcome,
+};
 
 // Re-export gateway cache/session-control contracts
 pub use agent_cache::{

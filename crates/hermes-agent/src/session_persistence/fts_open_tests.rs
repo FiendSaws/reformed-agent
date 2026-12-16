@@ -93,7 +93,7 @@ fn a_failed_insert_trigger_repair_is_not_retried_on_every_open() {
     );
 }
 
-/// The index check a resume runs whilst a turn saves its messages waits for that save.
+/// An explicit index check waits for a concurrent save.
 #[test]
 fn the_index_check_waits_for_another_write() {
     let (_home, store) = store_with("echo");
@@ -104,4 +104,61 @@ fn the_index_check_waits_for_another_write() {
     .unwrap();
     let exists = during_another_write(&store, || SessionPersistence::fts_table_exists(&conn));
     assert!(exists.expect("the check fails during another write"));
+}
+
+#[test]
+fn opening_a_healthy_session_does_not_read_the_search_index() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let (_home, store) = store_with("willow");
+    let mut reader = SessionPersistence::connect(&store.db_path).unwrap();
+    reader
+        .authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Read {
+                table_name: "messages_fts",
+                ..
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+    assert!(SessionPersistence::ensure_fts_schema(&reader, &store.db_path).unwrap());
+    reader.execute_batch("DROP TRIGGER messages_ai").unwrap();
+    let err = SessionPersistence::ensure_fts_schema(&reader, &store.db_path).unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("Failed to inspect messages_fts availability"));
+    store.ensure_db().unwrap();
+    assert_eq!(hits(&store, "willow"), 1);
+}
+
+/// A locked index can report just 'vtable constructor failed'. Keep the SQLite code
+/// so a failed resume can be distinguished from a missing index.
+#[test]
+fn a_locked_index_reports_the_sqlite_code_and_recovers_after_commit() {
+    let (_home, store) = store_with("foxtrot");
+    let reader = SessionPersistence::connect(&store.db_path).unwrap();
+    reader.busy_timeout(Duration::ZERO).unwrap();
+    // Load the schema before taking the lock, leaving the index unopened.
+    reader
+        .execute_batch("SELECT 1 FROM messages LIMIT 0")
+        .unwrap();
+    let writer = SessionPersistence::connect(&store.db_path).unwrap();
+    writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+    let error = SessionPersistence::fts_table_exists(&reader).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("Failed to inspect messages_fts availability"),
+        "{message}"
+    );
+    assert!(
+        message.ends_with(&format!(
+            "(SQLite extended code {})",
+            rusqlite::ffi::SQLITE_BUSY
+        )),
+        "{message}"
+    );
+    writer.execute_batch("COMMIT").unwrap();
+    assert!(SessionPersistence::fts_table_exists(&reader).unwrap());
+    assert_eq!(hits(&store, "foxtrot"), 1);
 }

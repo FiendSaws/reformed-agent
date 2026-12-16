@@ -166,6 +166,22 @@ assistant gateway install     # creates hermes-gateway-assistant service
 
 Each profile gets its own service name. They run independently.
 
+### One gateway for several profiles
+
+Reformed Agent runs one gateway a profile. Serving every profile from the default profile's gateway, switched on with `gateway.multiplex_profiles` (see [Configuration](/user-guide/configuration#multi-profile-gateway-hosting)), is planned but not active: the setting exists, and only a read-only check uses it so far. The API server and webhook listener have no `/p/<profile>/` paths: every path under `/p/`, `/p/default/` included, returns 404, unless you set a webhook path there yourself.
+
+```bash
+reformed gateway migrate --multiplex --dry-run          # readable plan
+reformed gateway migrate --multiplex --dry-run --json   # the same plan as JSON
+```
+
+The check reads each profile's `config.yaml` and `.env`, writes nothing and signals no gateway. It lists the profiles the default gateway would serve, those that keep their own gateway (`gateway.standalone: true`) and those parked with a `gateway.parked` file. It reports:
+
+- **Blockers:** two profiles holding the same Telegram, Discord, Slack, Mattermost, Matrix or Weixin bot credential, which only one gateway can use, and profile files that do not load. Profiles and key names are shown, never credential values.
+- **Unresolved:** credentials it cannot compare, such as a platform enabled with no credential in that profile's files, a `${VAR}` the profile's `.env` does not set, a bot token set only in the environment you run the check from, a `cli-config.yaml` or `gateway.json`, administrator-managed settings, or another enabled platform.
+
+It exits with 0 when clean, 3 when something is unresolved and 4 when there is a blocker. A clean result covers only the files read: a credential set only in a service unit, or in the environment a gateway starts in, is not compared. Folders under `profiles/` count only when their name is one `--profile` accepts; overlay files such as `profiles/aliases.json` are not profiles.
+
 ## Configuring profiles
 
 Each profile has its own:

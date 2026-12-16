@@ -474,6 +474,18 @@ async fn dispatch_modal_action(
     Ok(())
 }
 
+/// The picker provider `/model <arg>` names: the argument itself when the
+/// curated table lists it, else its canonical id (so `togetherai` opens
+/// `together`).
+fn model_command_provider(arg: &str) -> Option<String> {
+    let providers = crate::model_switch::curated_provider_slugs();
+    let raw = arg.to_ascii_lowercase();
+    let canonical = hermes_core::providers::canonical_provider_id(&raw);
+    [raw, canonical]
+        .into_iter()
+        .find(|candidate| providers.iter().any(|p| p.eq_ignore_ascii_case(candidate)))
+}
+
 async fn try_handle_tui_slash_command(app: &mut App, state: &mut TuiState, input: &str) -> bool {
     let Some((cmd, args)) = parse_slash_parts(input) else {
         return false;
@@ -510,11 +522,10 @@ async fn try_handle_tui_slash_command(app: &mut App, state: &mut TuiState, input
             state.status_message = "Choose provider, then model".to_string();
             return true;
         }
-        if args.len() == 1 {
-            let providers = crate::model_switch::curated_provider_slugs();
-            if providers.iter().any(|p| p.eq_ignore_ascii_case(&args[0])) {
-                open_provider_model_modal(state, app, &args[0].to_ascii_lowercase()).await;
-                state.status_message = format!("Choose {} model", args[0].to_ascii_lowercase());
+        if let [arg] = args.as_slice() {
+            if let Some(provider) = model_command_provider(arg) {
+                open_provider_model_modal(state, app, &provider).await;
+                state.status_message = format!("Choose {provider} model");
                 return true;
             }
         }

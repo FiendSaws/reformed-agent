@@ -218,7 +218,7 @@ async fn api_run_reports_a_closed_response_channel_and_clears_pending_state() {
 async fn api_adapter_rejects_unsafe_or_invalid_bind_before_starting() {
     for (token, error_prefix) in [
         (None, "Refusing to bind API server"),
-        (Some("fixture-api-key"), "Invalid address:"),
+        (Some("fixture-api-key-0123456789abcdef"), "Invalid address:"),
     ] {
         let adapter = ApiServerAdapter::new(ApiServerConfig {
             host: "fixture.invalid".into(),

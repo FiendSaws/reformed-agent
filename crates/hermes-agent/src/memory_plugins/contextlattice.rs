@@ -3,6 +3,7 @@
 //! Native integration with a ContextLattice orchestrator service using
 //! `/memory/search`, `/memory/context-pack`, and `/memory/write`.
 
+use hermes_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -319,8 +320,7 @@ impl ContextLatticeMemoryPlugin {
 
     fn config_snapshot(&self) -> Result<ContextLatticeConfig, String> {
         self.config
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .clone()
             .ok_or_else(|| "ContextLattice plugin not initialized".to_string())
     }
@@ -564,10 +564,10 @@ impl MemoryProviderPlugin for ContextLatticeMemoryPlugin {
     }
 
     fn initialize(&self, session_id: &str, hermes_home: &str) {
-        *self.config.lock().unwrap() = Some(ContextLatticeConfig::load(hermes_home));
-        *self.session_id.lock().unwrap() = session_id.to_string();
-        *self.prefetch_result.lock().unwrap() = String::new();
-        *self.pressure_cache.lock().unwrap() = None;
+        *self.config.lock_or_recover() = Some(ContextLatticeConfig::load(hermes_home));
+        *self.session_id.lock_or_recover() = session_id.to_string();
+        *self.prefetch_result.lock_or_recover() = String::new();
+        *self.pressure_cache.lock_or_recover() = None;
         tracing::info!(
             "ContextLattice memory plugin initialized for session {}",
             session_id
@@ -575,7 +575,7 @@ impl MemoryProviderPlugin for ContextLatticeMemoryPlugin {
     }
 
     fn system_prompt_block(&self) -> String {
-        let cfg = self.config.lock().unwrap();
+        let cfg = self.config.lock_or_recover();
         let project = cfg
             .as_ref()
             .map(|c| c.project.as_str())
@@ -591,7 +591,7 @@ impl MemoryProviderPlugin for ContextLatticeMemoryPlugin {
 
     fn prefetch(&self, _query: &str, _session_id: &str) -> String {
         let result = {
-            let mut lock = self.prefetch_result.lock().unwrap();
+            let mut lock = self.prefetch_result.lock_or_recover();
             let value = lock.clone();
             lock.clear();
             value
@@ -641,7 +641,7 @@ impl MemoryProviderPlugin for ContextLatticeMemoryPlugin {
                 Ok(v) => {
                     let lines = Self::extract_search_lines(&v, 5);
                     if !lines.is_empty() {
-                        *out.lock().unwrap() = lines.join("\n");
+                        *out.lock_or_recover() = lines.join("\n");
                     }
                 }
                 Err(e) => tracing::debug!("ContextLattice prefetch failed: {}", e),
@@ -663,7 +663,7 @@ impl MemoryProviderPlugin for ContextLatticeMemoryPlugin {
             }
         };
         let sid = if session_id.is_empty() {
-            self.session_id.lock().unwrap().clone()
+            self.session_id.lock_or_recover().clone()
         } else {
             session_id.to_string()
         };
@@ -928,6 +928,7 @@ mod tests {
         let _ = ContextLatticeConfig::load(dir.path().to_str().unwrap());
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let srv = std::thread::spawn(move || {
             let responses = [
@@ -942,7 +943,18 @@ mod tests {
                 ("200 OK", r#"{"ok":true}"#),
             ];
             for (status, body) in responses {
-                let (mut s, _) = listener.accept().unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                let mut s = loop {
+                    if let Ok((stream, _)) = listener.accept() {
+                        break stream;
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "expected ContextLattice HTTP request did not arrive"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                let _ = s.set_nonblocking(false);
                 let mut buf = [0u8; 4096];
                 let _ = s.read(&mut buf);
                 let resp = format!(

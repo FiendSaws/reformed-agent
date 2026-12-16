@@ -7,6 +7,7 @@
 //! for vector algebra. This Rust port uses keyword/FTS-based retrieval as a
 //! simplified but fully functional alternative.
 
+use hermes_core::sync::MutexExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -711,10 +712,10 @@ impl MemoryProviderPlugin for HolographicMemoryPlugin {
                         false
                     }
                 };
-                *self.db_path.lock().unwrap() = Some(db_path);
-                *self.conn.lock().unwrap() = Some(conn);
-                *self.fts_enabled.lock().unwrap() = fts_enabled;
-                *self.session_id.lock().unwrap() = session_id.to_string();
+                *self.db_path.lock_or_recover() = Some(db_path);
+                *self.conn.lock_or_recover() = Some(conn);
+                *self.fts_enabled.lock_or_recover() = fts_enabled;
+                *self.session_id.lock_or_recover() = session_id.to_string();
                 tracing::info!(
                     "Holographic memory plugin initialized for session {}",
                     session_id
@@ -794,8 +795,8 @@ impl MemoryProviderPlugin for HolographicMemoryPlugin {
     }
 
     fn shutdown(&self) {
-        *self.conn.lock().unwrap() = None;
-        *self.fts_enabled.lock().unwrap() = false;
+        *self.conn.lock_or_recover() = None;
+        *self.fts_enabled.lock_or_recover() = false;
         tracing::debug!("Holographic memory plugin shutdown");
     }
 

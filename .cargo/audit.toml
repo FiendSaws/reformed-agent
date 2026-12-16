@@ -6,8 +6,10 @@ ignore = [
     # Path (Cargo.lock): crates/reformed-desktop -> eframe 0.38.0 -> egui-winit ->
     # accesskit_winit 0.34.2 -> accesskit_unix 0.24.1 -> atspi 0.29.0 -> atspi-common 0.13.0 ->
     # zbus 5.19.0 / zbus_names 4.3.5 / zvariant 5.15.1 / zvariant_derive 5.15.1.
-    # All three advisories (dated 2026-10-16) mark these crates unmaintained with no fixed
-    # upgrade available; scheduled `cargo-audit audit --deny warnings` fails on them.
+    # The standalone crates moved into zbus 6. accesskit_unix and atspi still require
+    # zbus 5. zvariant_derive runs at build time. Keep Linux screen reader support.
+    # Audit checks that only reformed-desktop reaches them through accesskit_unix.
+    # Remove these IDs and the workflow check once that path moves to zbus 6.
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",

@@ -2,6 +2,7 @@ use super::*;
 
 const PROBE_ENV: &str = "HERMES_ENTRYPOINT_COVERAGE_PROBE";
 const CLI_ARGS_ENV: &str = "HERMES_ENTRYPOINT_CLI_ARGS";
+const EXPECT_EXIT_ENV: &str = "HERMES_ENTRYPOINT_EXPECT_EXIT";
 
 fn sandboxed_command(program: &std::path::Path, root: &std::path::Path) -> std::process::Command {
     let user_home = root.join("user");
@@ -88,7 +89,7 @@ fn entrypoint_cli_probe() {
     let cli =
         <Cli as clap::Parser>::try_parse_from(std::iter::once("reformed".to_string()).chain(args))
             .expect("parse probe CLI args");
-    std::thread::Builder::new()
+    let code = std::thread::Builder::new()
         .name("hermes-main-probe".to_string())
         .stack_size(MAIN_RUNTIME_STACK_BYTES)
         .spawn(move || {
@@ -101,6 +102,9 @@ fn entrypoint_cli_probe() {
         .expect("spawn main probe thread")
         .join()
         .expect("join main probe thread");
+    if let Ok(expected) = std::env::var(EXPECT_EXIT_ENV) {
+        assert_eq!(code, ExitCode::from(expected.parse::<u8>().unwrap()));
+    }
 }
 
 #[test]
@@ -422,6 +426,97 @@ fn standalone_dispatch_covers_remaining_entrypoint_arms() {
         }
         run_child_expect_exit(cmd, false);
     }
+}
+
+/// Every path under `root`, with a SHA-256 of each file's bytes.
+fn tree_snapshot(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("list sandbox folder") {
+            let path = entry.expect("read sandbox entry").path();
+            if path.is_dir() {
+                folders.push(path.clone());
+                out.insert(path, None);
+            } else {
+                let bytes = std::fs::read(&path).expect("read sandbox file");
+                out.insert(path, Some(Sha256::digest(bytes).to_vec()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn gateway_migrate_skips_the_startup_that_loads_and_writes_the_home() {
+    assert!(runs_before_oneshot(&parse_command(&[
+        "gateway",
+        "migrate",
+        "--multiplex"
+    ])));
+    assert!(!runs_before_oneshot(&parse_command(&["gateway", "status"])));
+    assert!(!runs_before_oneshot(&parse_command(&["gateway"])));
+}
+
+#[test]
+fn gateway_migrate_rejects_other_actions_and_ignores_blank_launch_tokens() {
+    let root = tempfile::tempdir().unwrap();
+    let mut invalid = entrypoint_command(["gateway", "status", "--multiplex"], root.path());
+    invalid.env(EXPECT_EXIT_ENV, "1");
+    let before = tree_snapshot(root.path());
+    let output = run_child(invalid);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--multiplex is only valid"));
+    let mut clean = entrypoint_command(["gateway", "migrate", "--multiplex"], root.path());
+    clean
+        .env(EXPECT_EXIT_ENV, "0")
+        .env("TELEGRAM_BOT_TOKEN", " \t");
+    let output = run_child(clean);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Result: clean"));
+    assert_eq!(tree_snapshot(root.path()), before);
+}
+
+#[test]
+fn gateway_migrate_multiplex_dry_run_reads_the_home_and_writes_nothing() {
+    let token = "8841920077:QzXv-KpWj_RtYmLs9";
+    let root = tempfile::tempdir().expect("create migrate sandbox");
+    let mut command = entrypoint_command(
+        ["gateway", "migrate", "--multiplex", "--dry-run", "--json"],
+        root.path(),
+    );
+    command.env(EXPECT_EXIT_ENV, "4");
+    let home = root.path().join("hermes");
+    let work = home.join("profiles").join("work");
+    std::fs::create_dir_all(&work).expect("create profile");
+    std::fs::write(home.join(".env"), format!("TELEGRAM_BOT_TOKEN={token}\n")).unwrap();
+    std::fs::write(work.join(".env"), format!("TELEGRAM_BOT_TOKEN={token}\n")).unwrap();
+    std::fs::write(home.join("profiles").join("aliases.json"), "{}").unwrap();
+    let before = tree_snapshot(root.path());
+
+    let output = run_child(command);
+    assert_eq!(tree_snapshot(root.path()), before);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().find(|line| line.starts_with('{'));
+    let plan: serde_json::Value =
+        serde_json::from_str(line.expect("the plan is printed")).expect("the plan is JSON");
+    assert_eq!(plan["status"], "blocked");
+    assert_eq!(plan["served"], serde_json::json!(["default", "work"]));
+    for start in 0..=token.len() - 6 {
+        assert!(!stdout.contains(&token[start..start + 6]), "{stdout}");
+    }
+}
+
+#[test]
+fn an_unknown_gateway_action_names_migrate() {
+    let root = tempfile::tempdir().expect("create gateway sandbox");
+    let output = run_child(entrypoint_command(["gateway", "bogus"], root.path()));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Unknown gateway action: bogus.")
+            && stdout.contains("'migrate-legacy' or 'migrate --multiplex'"),
+        "{stdout}"
+    );
 }
 
 #[test]

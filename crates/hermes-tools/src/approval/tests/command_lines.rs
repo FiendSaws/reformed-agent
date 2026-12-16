@@ -451,3 +451,38 @@ fn fish_keywords_and_zsh_modifiers_before_a_program_are_skipped() {
         "repeat 3 reboot",
     ]);
 }
+
+#[test]
+fn sudo_permission_listings_are_distinguished_from_power_commands() {
+    assert_no_hardline(&[
+        "sudo -n -l /usr/bin/systemctl reboot",
+        "sudo -n -l systemctl reboot",
+        "hostname; sudo -n -l /usr/bin/systemctl reboot; date",
+        "sudo --non-interactive --list /sbin/init 6",
+        "sudo --list /sbin/poweroff",
+        "sudo --list poweroff",
+        "sudo -ll shutdown",
+        "sudo -nl halt",
+        "sudo -ln reboot",
+        "sudo -l -- /sbin/telinit 0",
+        "sudo -l -- telinit 0",
+        "sudo -l su -c reboot",
+        "sudo -ll su -c reboot",
+        "sudo -u root -l reboot",
+    ]);
+    assert_hardline(&[
+        "sudo -l /usr/bin/systemctl reboot; sudo -n /usr/bin/systemctl poweroff",
+        "sudo -l systemctl reboot; sudo -n systemctl poweroff",
+        "sudo -l reboot\nreboot",
+        "sudo -n -- /usr/bin/systemctl reboot",
+        "sudo -ul /usr/bin/systemctl reboot",
+        "sudo -p -l reboot",
+        "sudo -l echo $(reboot)",
+        "sudo -k /sbin/poweroff",
+        "sudo -l reboot && reboot",
+        "sudo -l reboot || poweroff",
+        "sudo -l reboot | reboot",
+        "sudo -u root reboot",
+        "systemctl kexec",
+    ]);
+}

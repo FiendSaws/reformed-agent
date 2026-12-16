@@ -1,4 +1,5 @@
 use super::*;
+use hermes_core::sync::MutexExt;
 
 fn reply(raw: String) -> Value {
     serde_json::from_str(&raw).expect("browser result")
@@ -16,11 +17,11 @@ async fn camofox_forwards_page_commands_and_reports_the_rewritten_address() {
     let (addr, mut commands) = spawn_cdp_websocket(attachable_browser(Arc::new(move |command| {
         let response = match command["method"].as_str().expect("command method") {
             "Page.navigate" => {
-                *current.lock().unwrap() = command["params"]["url"].as_str().unwrap().into();
+                *current.lock_or_recover() = command["params"]["url"].as_str().unwrap().into();
                 json!({"frameId": "F1"})
             }
             "Page.getNavigationHistory" => {
-                json!({"currentIndex": 0, "entries": [{"url": *current.lock().unwrap()}]})
+                json!({"currentIndex": 0, "entries": [{"url": *current.lock_or_recover()}]})
             }
             "Accessibility.getFullAXTree" => json!({"nodes": []}),
             "Runtime.evaluate" => json!({"result": {"type": "string", "value": "fixture"}}),

@@ -1,6 +1,7 @@
 //! Coordination between independent CLI, app and gateway schedulers.
 //! Lock the local map before the store. Never wait for a run lease under either.
 use super::{is_valid_context_job_ref, CronError, CronJob, JobPersistence};
+use hermes_core::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::ops::{Deref, DerefMut};
@@ -113,7 +114,7 @@ pub(super) struct RunLease {
 
 impl Drop for RunLease {
     fn drop(&mut self) {
-        self.running.lock().unwrap().remove(&self.id);
+        self.running.lock_or_recover().remove(&self.id);
     }
 }
 
@@ -135,7 +136,7 @@ impl RunLease {
         } else {
             None
         };
-        if !running.lock().unwrap().insert(id.to_owned()) {
+        if !running.lock_or_recover().insert(id.to_owned()) {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -191,5 +192,19 @@ mod tests {
             lock_acquired(Err(TryLockError::Error(err))),
             Err(CronError::Persistence(message)) if message == "lock unavailable"
         ));
+    }
+
+    #[test]
+    fn run_lease_drop_releases_running_reservation() {
+        let running: Running = Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+        running.lock().unwrap().insert("job-drop".into());
+        {
+            let _lease = RunLease {
+                running: Arc::clone(&running),
+                id: "job-drop".into(),
+                _file: None,
+            };
+        }
+        assert!(!running.lock().unwrap().contains("job-drop"));
     }
 }

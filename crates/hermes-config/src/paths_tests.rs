@@ -453,3 +453,27 @@ fn hermes_home_expands_tilde_and_variables() {
     restore_var("HERMES_HOME", original);
     restore_var("REFORMED_AGENT_HOME", original_ultra);
 }
+
+#[test]
+fn profile_names_are_one_lowercase_path_component() {
+    let longest = "a".repeat(64);
+    for name in ["work", "0", "a_b-c", "9lives", longest.as_str()] {
+        assert!(is_profile_name(name), "{name:?}");
+    }
+    let too_long = "a".repeat(65);
+    for name in [
+        "",
+        "Work",
+        "-work",
+        "_work",
+        "..",
+        ".hidden",
+        "a/b",
+        "a\\b",
+        "a.yaml",
+        "w o",
+        too_long.as_str(),
+    ] {
+        assert!(!is_profile_name(name), "{name:?}");
+    }
+}

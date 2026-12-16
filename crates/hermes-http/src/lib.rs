@@ -5,6 +5,7 @@
 //!
 //! Policy HTTP routes are intentionally omitted (Hermes Python does not expose them).
 
+use hermes_core::sync::MutexExt;
 pub mod dashboard_oidc;
 mod security;
 
@@ -58,12 +59,12 @@ pub struct ChatOutboundBuffer {
 
 impl ChatOutboundBuffer {
     pub fn clear_chat(&self, chat_id: &str) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock_or_recover();
         g.remove(chat_id);
     }
 
     pub fn drain_chat(&self, chat_id: &str) -> Vec<String> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock_or_recover();
         g.remove(chat_id).unwrap_or_default()
     }
 }
@@ -90,8 +91,7 @@ impl PlatformAdapter for HttpPlatformAdapter {
     ) -> Result<(), GatewayError> {
         self.buf
             .inner
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .entry(chat_id.to_string())
             .or_default()
             .push(text.to_string());

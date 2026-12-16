@@ -19,6 +19,7 @@
 //! is delegated to a [`PcmSink`] that callers optionally plug in. A
 //! [`VecSentenceSink`] is provided for tests and non-audio contexts.
 
+use hermes_core::sync::MutexExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -109,17 +110,17 @@ impl VecSentenceSink {
         Self::default()
     }
     pub fn take(&self) -> Vec<String> {
-        std::mem::take(&mut self.inner.lock().unwrap())
+        std::mem::take(&mut self.inner.lock_or_recover())
     }
     pub fn snapshot(&self) -> Vec<String> {
-        self.inner.lock().unwrap().clone()
+        self.inner.lock_or_recover().clone()
     }
 }
 
 #[async_trait]
 impl SentenceSink for VecSentenceSink {
     async fn on_sentence(&self, sentence: &str) -> Result<(), ToolError> {
-        self.inner.lock().unwrap().push(sentence.to_string());
+        self.inner.lock_or_recover().push(sentence.to_string());
         Ok(())
     }
 }
@@ -168,7 +169,7 @@ impl TtsStreamingPipeline {
             TextDelta::Chunk(s) => {
                 // (1) Strip <think> blocks across delta boundaries.
                 let visible = {
-                    let mut guard = self.sanitizer.lock().unwrap();
+                    let mut guard = self.sanitizer.lock_or_recover();
                     guard.push(&s)
                 };
                 if visible.is_empty() {
@@ -176,7 +177,7 @@ impl TtsStreamingPipeline {
                 }
                 // (2) Feed into the sentence buffer and emit completed ones.
                 let sentences = {
-                    let mut buf = self.buffer.lock().unwrap();
+                    let mut buf = self.buffer.lock_or_recover();
                     buf.push(&visible)
                 };
                 for sentence in sentences {
@@ -199,7 +200,7 @@ impl TtsStreamingPipeline {
             return Ok(());
         }
         let flushed = {
-            let mut buf = self.buffer.lock().unwrap();
+            let mut buf = self.buffer.lock_or_recover();
             buf.force_flush()
         };
         if let Some(sentence) = flushed {
@@ -212,7 +213,7 @@ impl TtsStreamingPipeline {
     /// buffered text, then notify sinks.
     pub async fn finish(&self) -> Result<PipelineOutcome, ToolError> {
         self.drain_end().await?;
-        let stats = self.stats.lock().unwrap().clone();
+        let stats = self.stats.lock_or_recover().clone();
         self.sentence_sink.on_finish(&stats).await?;
         Ok(PipelineOutcome { stats })
     }
@@ -221,11 +222,11 @@ impl TtsStreamingPipeline {
         // Flush sanitizer remainder (dropped per Python semantics if inside
         // an unclosed `<think>` block).
         let tail = {
-            let mut guard = self.sanitizer.lock().unwrap();
+            let mut guard = self.sanitizer.lock_or_recover();
             guard.flush()
         };
         let sentences = {
-            let mut buf = self.buffer.lock().unwrap();
+            let mut buf = self.buffer.lock_or_recover();
             let mut out = buf.push(&tail);
             if let Some(leftover) = buf.finish() {
                 out.push(leftover);
@@ -240,10 +241,10 @@ impl TtsStreamingPipeline {
 
     async fn emit(&self, sentence: &str) -> Result<(), ToolError> {
         if self.stop.load(Ordering::SeqCst) {
-            self.stats.lock().unwrap().aborted = true;
+            self.stats.lock_or_recover().aborted = true;
             return Ok(());
         }
-        self.stats.lock().unwrap().sentences_emitted += 1;
+        self.stats.lock_or_recover().sentences_emitted += 1;
         self.sentence_sink.on_sentence(sentence).await?;
         if let (Some(backend), Some(pcm_sink)) =
             (self.streaming_backend.as_ref(), self.pcm_sink.as_ref())
@@ -275,13 +276,13 @@ impl TtsStreamingPipeline {
             .await?;
         while let Some(chunk) = stream.next().await {
             if self.stop.load(Ordering::SeqCst) {
-                self.stats.lock().unwrap().aborted = true;
+                self.stats.lock_or_recover().aborted = true;
                 break;
             }
             let bytes = chunk?;
             let len = bytes.len();
             sink.on_chunk(sentence, bytes).await?;
-            let mut stats = self.stats.lock().unwrap();
+            let mut stats = self.stats.lock_or_recover();
             stats.pcm_chunks_forwarded += 1;
             stats.pcm_bytes_forwarded += len;
         }
@@ -745,5 +746,27 @@ mod tests {
         assert!(!outcome.stats.aborted);
         assert_eq!(outcome.stats.sentences_emitted, 1);
         assert_eq!(sink.snapshot(), ["trailing text without delimiter"]);
+    }
+
+    #[tokio::test]
+    async fn poll_force_flush_emits_long_buffered_text() {
+        let sink = Arc::new(VecSentenceSink::new());
+        let pipeline = TtsStreamingPipeline::builder()
+            .with_sentence_sink(sink.clone() as Arc<dyn SentenceSink>)
+            .with_buffer_config(SentenceBufferConfig {
+                long_flush_len: 10,
+                ..SentenceBufferConfig::default()
+            })
+            .build()
+            .unwrap();
+
+        pipeline
+            .feed(TextDelta::chunk("long buffered text without punctuation"))
+            .await
+            .unwrap();
+        assert!(sink.snapshot().is_empty());
+
+        pipeline.poll_force_flush().await.unwrap();
+        assert_eq!(sink.snapshot(), ["long buffered text without punctuation"]);
     }
 }

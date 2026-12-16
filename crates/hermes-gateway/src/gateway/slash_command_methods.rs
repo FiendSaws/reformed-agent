@@ -871,7 +871,7 @@ impl Gateway {
                 .await?;
                 Ok(true)
             }
-            GatewayCommandResult::StopAgent(reply) => {
+            GatewayCommandResult::StopAgent(mut reply) => {
                 for (task_id, status, _) in self.background_tasks.list_tasks() {
                     if status == TaskStatus::Running {
                         let _ = self.background_tasks.cancel(&task_id);
@@ -883,6 +883,19 @@ impl Gateway {
                         session_key,
                         "User requested /stop for the active gateway task.",
                     );
+                }
+                if let Some(handler) = self.session_stop_continuation_handler.read().await.clone() {
+                    let mut cancel_ids = vec![session_key.to_string()];
+                    if let Some(session_id) = self
+                        .session_manager
+                        .get_session(session_key)
+                        .await
+                        .map(|s| s.id)
+                        .filter(|id| !id.is_empty() && id != session_key)
+                    {
+                        cancel_ids.push(session_id);
+                    }
+                    reply.push_str(&format_stop_continuation_outcome(&handler(&cancel_ids)));
                 }
                 self.send_message(&incoming.platform, &incoming.chat_id, &reply, None)
                     .await?;
@@ -1404,3 +1417,22 @@ impl Gateway {
 #[cfg(all(test, any(coverage, feature = "coverage-gen")))]
 #[path = "slash_command_methods_coverage_gen.rs"]
 mod coverage_gen;
+
+fn format_stop_continuation_outcome(outcome: &StopContinuationOutcome) -> String {
+    if !outcome.pending_locked_ids.is_empty() {
+        format!(
+            "\n⏳ {} background subagent(s) still finishing and pending cancellation: {}.",
+            outcome.pending_locked_ids.len(),
+            outcome.pending_locked_ids.join(", ")
+        )
+    } else if outcome.had_error {
+        "\n⚠️ Could not update persisted background subagent records; retry /stop if a subagent stays active."
+            .to_string()
+    } else {
+        String::new()
+    }
+}
+
+#[cfg(test)]
+#[path = "slash_command_stop_cancel_tests.rs"]
+mod stop_cancel_tests;

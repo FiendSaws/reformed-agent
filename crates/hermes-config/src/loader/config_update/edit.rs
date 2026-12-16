@@ -211,6 +211,7 @@ fn strip_enabled_markers(config: &mut Value) {
         else {
             continue;
         };
+        block.remove("_enabled_explicit");
         if let Some(extra) = block.get_mut("extra").and_then(Value::as_mapping_mut) {
             extra.remove("_enabled_explicit");
             if extra.is_empty() {

@@ -1,3 +1,4 @@
+use hermes_core::sync::MutexExt;
 impl MatrixAdapter {
     // -----------------------------------------------------------------------
     // Room management
@@ -64,8 +65,7 @@ impl MatrixAdapter {
         {
             let mut pending = self
                 .pending_invite_joins
-                .lock()
-                .expect("matrix invite joins");
+                .lock_or_recover();
             if !pending.insert(room_id.clone()) {
                 debug!(room_id = %room_id, "Matrix invite join already pending");
                 return;
@@ -116,8 +116,7 @@ impl MatrixAdapter {
             }
 
             pending
-                .lock()
-                .expect("matrix invite joins")
+                .lock_or_recover()
                 .remove(&room_id);
         });
     }

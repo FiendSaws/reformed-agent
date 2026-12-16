@@ -74,3 +74,20 @@ fn dispatcher_ignores_effects_when_shutting_down_or_without_client() {
     dispatcher.dispatch(effect);
     assert!(waiters.lock().unwrap().is_empty());
 }
+
+#[test]
+fn dropping_bridge_closes_state_and_joins_waiters() {
+    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&finished);
+    let bridge = Bridge::new(BridgeState::new(Status::Starting, 4), None, Arc::new(|| {}));
+    let state = Arc::clone(&bridge.state);
+    let waiters = Arc::clone(&bridge.dispatcher.waiters);
+    waiters.lock().unwrap().push(std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }));
+    drop(bridge);
+    assert!(state.lock().unwrap().shutting_down);
+    assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(waiters.lock().unwrap().is_empty());
+}

@@ -31,6 +31,7 @@ fontdb = "0.24"
 futures = { workspace = true }
 getrandom = "0.4"
 hermes-config = { workspace = true }
+hermes-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 skrifa = "0.49"

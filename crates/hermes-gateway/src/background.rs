@@ -2,6 +2,7 @@
 //!
 //! Supports /background and /btw commands that run agent tasks asynchronously.
 
+use hermes_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -46,7 +47,7 @@ impl BackgroundTaskManager {
 
     /// Submit a background task with a caller-chosen id (e.g. Python-shaped `bg_…` / `btw_…`).
     pub fn submit_with_id(&self, id: String, prompt: String) -> Result<String, String> {
-        let tasks = self.tasks.lock().unwrap();
+        let tasks = self.tasks.lock_or_recover();
         let running_count = tasks
             .values()
             .filter(|t| t.status == TaskStatus::Running)
@@ -70,13 +71,13 @@ impl BackgroundTaskManager {
             created_at: jiff::Timestamp::now(),
         };
 
-        self.tasks.lock().unwrap().insert(id.clone(), task);
+        self.tasks.lock_or_recover().insert(id.clone(), task);
         Ok(id)
     }
 
     /// Mark a task as completed with a result.
     pub fn complete(&self, id: &str, result: String) {
-        if let Some(task) = self.tasks.lock().unwrap().get_mut(id) {
+        if let Some(task) = self.tasks.lock_or_recover().get_mut(id) {
             task.status = TaskStatus::Completed;
             task.result = Some(result);
         }
@@ -84,14 +85,14 @@ impl BackgroundTaskManager {
 
     /// Mark a task as failed.
     pub fn fail(&self, id: &str, error: String) {
-        if let Some(task) = self.tasks.lock().unwrap().get_mut(id) {
+        if let Some(task) = self.tasks.lock_or_recover().get_mut(id) {
             task.status = TaskStatus::Failed(error);
         }
     }
 
     /// Cancel a running task.
     pub fn cancel(&self, id: &str) -> bool {
-        let mut tasks = self.tasks.lock().unwrap();
+        let mut tasks = self.tasks.lock_or_recover();
         if let Some(task) = tasks.get_mut(id) {
             if task.status == TaskStatus::Running {
                 task.status = TaskStatus::Cancelled;
@@ -103,14 +104,16 @@ impl BackgroundTaskManager {
 
     /// Get the status of a task.
     pub fn get_status(&self, id: &str) -> Option<TaskStatus> {
-        self.tasks.lock().unwrap().get(id).map(|t| t.status.clone())
+        self.tasks
+            .lock_or_recover()
+            .get(id)
+            .map(|t| t.status.clone())
     }
 
     /// List all tasks.
     pub fn list_tasks(&self) -> Vec<(String, TaskStatus, String)> {
         self.tasks
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .values()
             .map(|t| (t.id.clone(), t.status.clone(), t.prompt.clone()))
             .collect()
@@ -119,8 +122,7 @@ impl BackgroundTaskManager {
     /// Get a task's result.
     pub fn get_result(&self, id: &str) -> Option<String> {
         self.tasks
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .get(id)
             .and_then(|t| t.result.clone())
     }
@@ -131,7 +133,7 @@ impl BackgroundTaskManager {
         let cutoff = jiff::Timestamp::now()
             .checked_sub(max_age)
             .unwrap_or(jiff::Timestamp::MIN);
-        let mut tasks = self.tasks.lock().unwrap();
+        let mut tasks = self.tasks.lock_or_recover();
         tasks.retain(|_, t| t.status == TaskStatus::Running || t.created_at > cutoff);
     }
 }

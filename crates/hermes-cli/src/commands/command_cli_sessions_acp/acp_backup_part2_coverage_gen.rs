@@ -3,7 +3,7 @@ fn restore_creates_directories_skips_links_and_counts_external_files() {
     let sandbox = tempfile::tempdir().unwrap();
     let home = sandbox.path().join("home");
     let hermes = home.join(".hermes");
-    let mut archive = fixture_archive(
+    let archive = fixture_archive(
         &sandbox.path().join("backup.tar.gz"),
         &[
             ("hermes", tar::EntryType::Directory, b""),
@@ -29,7 +29,7 @@ fn restore_creates_directories_skips_links_and_counts_external_files() {
     );
 
     assert_eq!(
-        restore_backup_archive(&mut archive, &hermes, &home).unwrap(),
+        restore_backup_archive(archive, &hermes, &home).unwrap(),
         (4, 2)
     );
     assert!(hermes.join("empty").is_dir());
@@ -65,11 +65,11 @@ fn restore_reports_directory_creation_errors_without_overwriting_a_file() {
         ("hermes/occupied", tar::EntryType::Directory),
         ("hermes/occupied/child", tar::EntryType::Regular),
     ] {
-        let mut archive = fixture_archive(
+        let archive = fixture_archive(
             &sandbox.path().join("backup.tar.gz"),
             &[(name, entry_type, b"")],
         );
-        let error = restore_backup_archive(&mut archive, &hermes, &home).unwrap_err();
+        let error = restore_backup_archive(archive, &hermes, &home).unwrap_err();
         assert!(
             matches!(error, hermes_core::AgentError::Io(ref message) if message.starts_with("Create dir error: ")),
             "{error}"

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.yungSNAT/reformed-agent",
+  "title": "Reformed Agent",
+  "description": "Rust-native MCP server exposing Reformed Agent sessions, events, and approval workflows.",
+  "repository": {
+    "url": "https://github.com/yungSNAT/reformed-agent",
+    "source": "github"
+  },
+  "version": "0.25.1",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.1/reformed-agent.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

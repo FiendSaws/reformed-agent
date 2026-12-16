@@ -7,8 +7,8 @@ use rusqlite::Connection;
 
 use super::admissions_restart_tests::{choose, crash_with_a_prompt_waiting, runtime};
 use super::admissions_tests::{
-    canonical, create, eventually, gateway, next_event, rows, settled, silent_model, sql, submit,
-    unclaimed_gateway, CLOSED,
+    canonical, create, eventually, gateway, rows, silent_model, sql, submit, unclaimed_gateway,
+    CLOSED,
 };
 use super::*;
 
@@ -197,27 +197,21 @@ async fn a_submission_whose_admission_cannot_be_read_is_refused() {
 #[test]
 fn a_prune_that_fails_at_start_up_does_not_stop_the_gateway() {
     let home = tempfile::tempdir().unwrap();
-    runtime().block_on(async {
-        // A closed port can take several retries on Windows. A local 400 finishes
-        // the turn immediately so this test only waits for the admission record.
-        let (api, server) = super::verify_key_tests::spawn_mock_server(
-            axum::Router::new().fallback(|| async { axum::http::StatusCode::BAD_REQUEST }),
-        )
-        .await;
-        let chat = gateway(home.path(), &api);
-        let (conn, mut events) = canonical(1);
-        let session = create(&chat, &conn).await;
-        submit(&chat, &conn, &session, "U0", "s-0").await.unwrap();
-        next_event(&mut events, "message.complete").await;
-        eventually("the outcome is recorded", || settled(home.path())).await;
-        server.abort();
-    });
-    sql(
-        home.path(),
-        "UPDATE desktop_admissions SET updated_at = updated_at - 8 * 86400;
-         CREATE TRIGGER keep BEFORE DELETE ON desktop_admissions
-         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
-    );
+    let store = admissions::Admissions::claim(home.path()).unwrap();
+    store
+        .with(|db| {
+            db.execute_batch(
+                "INSERT INTO desktop_admissions
+                 (admission_id, session_id, input_id, canonical, sequence, text, images,
+                  status, generation, updated_at, digest)
+                 VALUES ('a0', 'old', 's-0', 1, 1, '', '[]', 'failed', 1, 0, '');
+                 CREATE TRIGGER keep BEFORE DELETE ON desktop_admissions
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+            )
+        })
+        .unwrap();
+    assert!(store.prune().unwrap_err().contains("injected"));
+    drop(store);
     runtime().block_on(async {
         let chat = gateway(home.path(), CLOSED);
         assert!(chat.admissions.get().is_some());

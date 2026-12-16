@@ -345,27 +345,40 @@ pub async fn write_refusal(params: &Value, path: &str, file: &Path) -> Option<St
              terminal only if the user means its current content to be discarded."
         ));
     }
-    let reason = if last_read.is_some() && last_read != current {
-        format!(
-            "{path} was modified since you last read it (external edit or concurrent agent). \
-             Re-read the file before writing."
-        )
-    } else {
-        format!(
-            "{path} exists but this session has not seen its full current content (never read, \
-             patched without a later full read, or only a partial, truncated or redacted view). \
-             Read the file (every page of it, if it needs offset/limit) or use patch for a \
-             targeted edit; a stale conversation copy must not overwrite the current disk \
-             content. If read_file cannot show it whole (a secret is redacted from it, or a \
-             line is too long), edit it with patch."
-        )
-    };
+    let reason = unseen_reason(path, last_read, current);
     Some(format!(
         "Refusing to overwrite {path}: {reason} The file was NOT modified. Reload the current \
          contents with read_file (every page, for a file that needs offset/limit), merge the \
          requested change, then call write_file again. For small edits, prefer patch so existing \
          unrelated changes are preserved."
     ))
+}
+
+/// Why `write_file` must not replace `path`, UTF-8 text the session has not
+/// seen whole: it changed since `last_read`, or was never fully read.
+fn unseen_reason(path: &str, last_read: Option<Version>, current: Option<Version>) -> String {
+    if last_read.is_some() && last_read != current {
+        return format!(
+            "{path} was modified since you last read it (external edit or concurrent agent). \
+             Re-read the file before writing."
+        );
+    }
+    // read_file shows a notebook as its cells, which earn no write credit.
+    let notebook = crate::tools::doc_extract::document_kind(path)
+        == Some(crate::tools::doc_extract::Kind::Notebook);
+    let raw = if notebook {
+        " read_file shows a notebook as its cells: read it with raw: true to see its JSON."
+    } else {
+        ""
+    };
+    format!(
+        "{path} exists but this session has not seen its full current content (never read, \
+         patched without a later full read, or only a partial, truncated or redacted view). \
+         Read the file (every page of it, if it needs offset/limit) or use patch for a \
+         targeted edit; a stale conversation copy must not overwrite the current disk \
+         content. If read_file cannot show it whole (a secret is redacted from it, or a \
+         line is too long), edit it with patch.{raw}"
+    )
 }
 
 /// Notes the session's own successful `write_file` of `content` to `file`:

@@ -4,6 +4,7 @@
 //! process-wide token-bucket model so concurrent gateway sessions pace uploads
 //! before the server starts returning 429s.
 
+use hermes_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -167,7 +168,7 @@ impl SignalAttachmentScheduler {
 }
 
 pub fn get_scheduler() -> Arc<AsyncMutex<SignalAttachmentScheduler>> {
-    let mut guard = SCHEDULER.lock().expect("signal scheduler lock poisoned");
+    let mut guard = SCHEDULER.lock_or_recover();
     guard
         .get_or_insert_with(|| Arc::new(AsyncMutex::new(SignalAttachmentScheduler::default())))
         .clone()
@@ -313,6 +314,7 @@ mod tests {
     fn singleton_can_be_reset_for_tests() {
         reset_scheduler();
         let first = get_scheduler();
+        assert!(Arc::ptr_eq(&first, &get_scheduler()));
         reset_scheduler();
         let second = get_scheduler();
         assert!(!Arc::ptr_eq(&first, &second));

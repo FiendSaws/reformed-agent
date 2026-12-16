@@ -4,6 +4,7 @@
 //! thinking, step completion, message streaming) to ACP session update
 //! notifications.
 
+use hermes_core::sync::MutexExt;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -645,7 +646,7 @@ impl EventSink {
 
     pub fn push(&self, event: AcpEvent) {
         {
-            let mut events = self.events.lock().unwrap();
+            let mut events = self.events.lock_or_recover();
             events.push_back(event);
             while events.len() > self.max_events {
                 events.pop_front();
@@ -661,12 +662,12 @@ impl EventSink {
     }
 
     pub fn drain_all(&self) -> Vec<AcpEvent> {
-        let mut events = self.events.lock().unwrap();
+        let mut events = self.events.lock_or_recover();
         events.drain(..).collect()
     }
 
     pub fn drain_for_session(&self, session_id: &str) -> Vec<AcpEvent> {
-        let mut events = self.events.lock().unwrap();
+        let mut events = self.events.lock_or_recover();
         let mut remaining = VecDeque::new();
         let mut result = Vec::new();
         for event in events.drain(..) {
@@ -681,11 +682,11 @@ impl EventSink {
     }
 
     pub fn len(&self) -> usize {
-        self.events.lock().unwrap().len()
+        self.events.lock_or_recover().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.events.lock().unwrap().is_empty()
+        self.events.lock_or_recover().is_empty()
     }
 }
 

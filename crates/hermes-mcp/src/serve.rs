@@ -14,6 +14,7 @@
 //!   - `approve`      — approve a pending permission request
 //!   - `deny`         — deny a pending permission request
 
+use hermes_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,7 +59,7 @@ impl EventBridge {
 
     /// Push an event into the queue. Sets `cursor` automatically.
     pub fn push(&self, event_type: &str, session_key: &str, data: HashMap<String, Value>) {
-        let mut q = self.queue.lock().unwrap();
+        let mut q = self.queue.lock_or_recover();
         let cursor = q.last().map_or(1, |event| event.cursor + 1);
         let event = BridgeEvent {
             cursor,
@@ -81,7 +82,7 @@ impl EventBridge {
         session_key: Option<&str>,
         limit: usize,
     ) -> (Vec<BridgeEvent>, u64) {
-        let q = self.queue.lock().unwrap();
+        let q = self.queue.lock_or_recover();
         let events: Vec<BridgeEvent> = q
             .iter()
             .filter(|e| e.cursor > after_cursor)
@@ -104,7 +105,7 @@ impl EventBridge {
 
         loop {
             {
-                let q = self.queue.lock().unwrap();
+                let q = self.queue.lock_or_recover();
                 for e in q.iter() {
                     if e.cursor > after_cursor && session_key.is_none_or(|sk| e.session_key == sk) {
                         return Some(e.clone());
@@ -129,8 +130,7 @@ impl EventBridge {
 
     pub fn current_cursor(&self) -> u64 {
         self.queue
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .last()
             .map_or(0, |event| event.cursor)
     }
@@ -193,13 +193,12 @@ impl InMemorySessionStore {
     }
 
     pub fn add_session(&self, entry: SessionEntry) {
-        self.sessions.lock().unwrap().push(entry);
+        self.sessions.lock_or_recover().push(entry);
     }
 
     pub fn add_message(&self, session_id: &str, msg: SessionMessage) {
         self.messages
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .entry(session_id.to_string())
             .or_default()
             .push(msg);
@@ -214,11 +213,11 @@ impl Default for InMemorySessionStore {
 
 impl SessionStore for InMemorySessionStore {
     fn list_sessions(&self) -> Vec<SessionEntry> {
-        self.sessions.lock().unwrap().clone()
+        self.sessions.lock_or_recover().clone()
     }
 
     fn get_messages(&self, session_id: &str, limit: usize) -> Vec<SessionMessage> {
-        let map = self.messages.lock().unwrap();
+        let map = self.messages.lock_or_recover();
         match map.get(session_id) {
             Some(msgs) => {
                 let start = msgs.len().saturating_sub(limit);
@@ -259,21 +258,19 @@ impl ApprovalStore {
 
     pub fn add_pending(&self, approval: PendingApproval) {
         self.pending
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .insert(approval.id.clone(), approval);
     }
 
     pub fn list_pending(&self) -> Vec<PendingApproval> {
-        self.pending.lock().unwrap().values().cloned().collect()
+        self.pending.lock_or_recover().values().cloned().collect()
     }
 
     pub fn resolve(&self, id: &str, decision: &str) -> Option<PendingApproval> {
-        let removed = self.pending.lock().unwrap().remove(id);
+        let removed = self.pending.lock_or_recover().remove(id);
         if let Some(ref approval) = removed {
             self.resolved
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .push((approval.id.clone(), decision.to_string()));
         }
         removed

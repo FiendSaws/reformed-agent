@@ -12,6 +12,7 @@
 //!   - `MEM0_AGENT_ID` (default: "hermes")
 //!   - `$HERMES_HOME/mem0.json` overrides
 
+use hermes_core::sync::MutexExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -269,7 +270,7 @@ impl Mem0MemoryPlugin {
         if self.consecutive_failures.load(Ordering::Relaxed) < BREAKER_THRESHOLD {
             return false;
         }
-        let until = self.breaker_open_until.lock().unwrap();
+        let until = self.breaker_open_until.lock_or_recover();
         if let Some(deadline) = *until {
             if Instant::now() >= deadline {
                 self.consecutive_failures.store(0, Ordering::Relaxed);
@@ -300,7 +301,7 @@ impl Mem0MemoryPlugin {
         let count = prev + 1;
         if count >= BREAKER_THRESHOLD {
             let deadline = Instant::now() + Duration::from_secs(BREAKER_COOLDOWN_SECS);
-            *breaker_open_until.lock().unwrap() = Some(deadline);
+            *breaker_open_until.lock_or_recover() = Some(deadline);
             tracing::warn!(
                 "Mem0 circuit breaker tripped after {} failures. Pausing for {}s.",
                 count,
@@ -318,8 +319,7 @@ impl Mem0MemoryPlugin {
 
     fn config_snapshot(&self) -> Result<Mem0Config, String> {
         self.config
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .clone()
             .ok_or_else(|| "Mem0 plugin is not initialized".to_string())
     }
@@ -526,12 +526,12 @@ impl MemoryProviderPlugin for Mem0MemoryPlugin {
 
     fn initialize(&self, session_id: &str, hermes_home: &str) {
         let config = Mem0Config::load(hermes_home);
-        *self.config.lock().unwrap() = Some(config);
+        *self.config.lock_or_recover() = Some(config);
         tracing::info!("Mem0 memory plugin initialized for session {}", session_id);
     }
 
     fn system_prompt_block(&self) -> String {
-        let config = self.config.lock().unwrap();
+        let config = self.config.lock_or_recover();
         let (user_id, mode_label) = config
             .as_ref()
             .map(|c| (c.user_id.as_str(), mem0_mode_label(c)))
@@ -547,7 +547,7 @@ impl MemoryProviderPlugin for Mem0MemoryPlugin {
 
     fn prefetch(&self, _query: &str, _session_id: &str) -> String {
         let result = {
-            let mut lock = self.prefetch_result.lock().unwrap();
+            let mut lock = self.prefetch_result.lock_or_recover();
             let r = lock.clone();
             lock.clear();
             r
@@ -586,7 +586,7 @@ impl MemoryProviderPlugin for Mem0MemoryPlugin {
                         .map(|m| format!("- {m}"))
                         .collect();
                     if !lines.is_empty() {
-                        *out.lock().unwrap() = lines.join("\n");
+                        *out.lock_or_recover() = lines.join("\n");
                     }
                     Self::record_success_shared(&failures);
                 }

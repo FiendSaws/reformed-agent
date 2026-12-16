@@ -1,15 +1,14 @@
 # Policy for `cargo deny check` (.github/workflows/audit.yml, job `deny`).
 # Scope: the Rust workspace in Cargo.lock. The ui-tui and website npm trees are
-# audited separately by the `npm` job. Advisories are checked by `cargo audit`
-# (.cargo/audit.toml, which has no exceptions), so this file does not repeat
-# them; the `advisories` section below only keeps the two tools in agreement.
+# audited separately by the `npm` job. See .cargo/audit.toml for the 3 transitive
+# maintenance advisories and .github/workflows/audit.yml for their scope.
 
 [graph]
 all-features = true
 
 [advisories]
-# No exceptions today, matching .cargo/audit.toml. A new ignore goes in both
-# files with its reason and what removes it.
+# Only workspace crates are checked for maintenance here. Keep both tools'
+# policies aligned and document the reason and removal condition for any exception.
 ignore = []
 unmaintained = "workspace"
 yanked = "deny"

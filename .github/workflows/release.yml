@@ -19,7 +19,10 @@ on:
       - scripts/smoke-release-artifact.sh
       - scripts/smoke-linux-package.sh
       - scripts/generate-homebrew-formula.sh
+      - scripts/mcpb-launcher.sh
       - packaging/desktop/**
+      - packaging/mcpb/**
+      - server.json
       - docker/Dockerfile.release
 
 permissions:
@@ -103,19 +106,21 @@ jobs:
           mkdir "$RUNNER_TEMP/betterleaks"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/betterleaks" betterleaks
           echo "$RUNNER_TEMP/betterleaks" >> "$GITHUB_PATH"
+      - name: Betterleaks (tracked files)
+        # Beside the scan below, not instead of it: its patterns catch some
+        # token shapes betterleaks's rules do not, such as a short sk-ant- key
+        # or a Telegram bot token with no keyword nearby. Runs before cargo so
+        # the checkout holds only tracked files and no target/ build artifacts.
+        # Findings are redacted in the report.
+        run: |
+          mkdir -p .sync-reports
+          betterleaks dir . --config .gitleaks.toml --redact --no-banner \
+            --report-format json --report-path .sync-reports/release-betterleaks.json
       - name: Secret scan (tracked files)
         run: |
           cargo run --locked -q -p hermes-parity-tools -- release_secret_scan \
             --repo-root . \
             --report .sync-reports/release-secret-scan.json
-      - name: Betterleaks (tracked files)
-        # Beside the scan above, not instead of it: its patterns catch some
-        # token shapes betterleaks's rules do not, such as a short sk-ant- key
-        # or a Telegram bot token with no keyword nearby. The checkout holds
-        # only tracked files. Findings are redacted in the report.
-        run: |
-          betterleaks dir . --config .gitleaks.toml --redact --no-banner \
-            --report-format json --report-path .sync-reports/release-betterleaks.json
       - name: Config redaction tests (CLI)
         run: |
           cargo test -p hermes-cli secret_stdout_gate_defaults_false -- --nocapture
@@ -422,7 +427,9 @@ jobs:
           - runner: macos-latest
             platform: macos
             artifact: reformed-desktop-macos-aarch64.dmg
-          - runner: ubuntu-latest
+          # Build and smoke-test on 24.04. A newer runner can silently raise
+          # the AppImage's glibc requirement for the desktop or bundled engine.
+          - runner: ubuntu-24.04
             platform: linux
             artifact: reformed-desktop-linux-x86_64.AppImage
     runs-on: ${{ matrix.runner }}
@@ -591,6 +598,17 @@ jobs:
           # Smoke extract and execute AppRun + bundled engine without FUSE.
           mkdir -p smoke-extract
           (cd smoke-extract && "../dist/${ARTIFACT}" --appimage-extract >/dev/null)
+          # Keep the Ubuntu 24.04 ceiling even if the packaging runner changes.
+          set -o pipefail
+          for bin in reformed-desktop reformed; do
+            glibc=$(LC_ALL=C readelf --version-info --wide "smoke-extract/squashfs-root/usr/bin/${bin}" |
+              awk '$2 == "Name:" && $3 ~ /^GLIBC_[0-9]/ { print substr($3, 7) }' | sort -V | tail -n 1)
+            if [[ -z "${glibc}" ]] || ! dpkg --compare-versions "${glibc}" le 2.39; then
+              echo "::error::${bin} requires glibc ${glibc:-unknown}, expected 2.39 or earlier"
+              exit 1
+            fi
+            echo "${bin} requires glibc ${glibc}"
+          done
           for doc in LICENSE NOTICE UPSTREAM_ATTRIBUTION.md; do
             test -s "smoke-extract/squashfs-root/usr/share/doc/reformed-desktop/${doc}"
           done
@@ -637,6 +655,68 @@ jobs:
           else
             bash scripts/generate-homebrew-formula.sh "${VERSION}"
           fi
+      - name: Build and smoke-test the MCP bundle (.mcpb)
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+        run: |
+          set -euo pipefail
+          ver="${VERSION#v}"
+          bundle="${RUNNER_TEMP}/mcpb-bundle"
+          rm -rf "${bundle}"
+          mkdir -p "${bundle}/server"
+          for pair in \
+            "reformed-agent-linux-x86_64-musl.tar.gz:linux-x64" \
+            "reformed-agent-linux-aarch64-musl.tar.gz:linux-arm64" \
+            "reformed-agent-macos-aarch64.tar.gz:darwin-arm64" \
+            "reformed-agent-macos-x86_64.tar.gz:darwin-x64"
+          do
+            archive="${pair%%:*}"
+            dir="${pair#*:}"
+            mkdir -p "${bundle}/server/${dir}"
+            tar -xzf "dist/${archive}" -C "${bundle}/server/${dir}" reformed
+            chmod 755 "${bundle}/server/${dir}/reformed"
+            test -x "${bundle}/server/${dir}/reformed"
+          done
+          mkdir -p "${bundle}/server/win32-x64"
+          unzip -q -j "dist/reformed-agent-windows-x86_64.zip" "reformed.exe" -d "${bundle}/server/win32-x64"
+          test -f "${bundle}/server/win32-x64/reformed.exe"
+          cp scripts/mcpb-launcher.sh "${bundle}/server/reformed-mcp"
+          chmod 755 "${bundle}/server/reformed-mcp"
+          sed "s/@VERSION@/${ver}/" packaging/mcpb/manifest.json > "${bundle}/manifest.json"
+          jq -e --arg v "${ver}" '.version == $v' "${bundle}/manifest.json" > /dev/null
+          (cd "${bundle}" && zip -qr "${GITHUB_WORKSPACE}/dist/reformed-agent.mcpb" .)
+          smoke="${RUNNER_TEMP}/mcpb-smoke"
+          rm -rf "${smoke}"
+          unzip -q dist/reformed-agent.mcpb -d "${smoke}"
+          "${smoke}/server/linux-x64/reformed" --version | grep -F "${ver}"
+          "${smoke}/server/reformed-mcp" --help > /dev/null
+          unzip -p dist/reformed-agent-windows-x86_64.zip reformed.exe | cmp - "${smoke}/server/win32-x64/reformed.exe"
+      - name: Validate MCP Registry listing (server.json)
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          PUBLISHER_VERSION: v1.8.9
+          PUBLISHER_SHA256: 4d527ca8f1ced0394c962dc925c2a4a4addef441cbefd62501c875e9481823a8
+        run: |
+          set -euo pipefail
+          ver="${VERSION#v}"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/mcp-publisher.tar.gz" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  ${RUNNER_TEMP}/mcp-publisher.tar.gz" | sha256sum --check --strict -
+          tar -xzf "${RUNNER_TEMP}/mcp-publisher.tar.gz" -C "${RUNNER_TEMP}" mcp-publisher
+          sha="$(sha256sum dist/reformed-agent.mcpb | cut -d' ' -f1)"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/reformed-agent.mcpb"
+          mkdir -p "${RUNNER_TEMP}/registry"
+          jq --arg v "${ver}" --arg u "${url}" --arg s "${sha}" \
+            '.version = $v | .packages[0].identifier = $u | .packages[0].fileSha256 = $s' \
+            server.json > "${RUNNER_TEMP}/registry/server.json"
+          "${RUNNER_TEMP}/mcp-publisher" validate "${RUNNER_TEMP}/registry/server.json"
+      - name: Upload MCP Registry listing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-listing
+          if-no-files-found: error
+          path: ${{ runner.temp }}/registry/server.json
       - name: Collect assets and checksums
         run: |
           count="$(find dist -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)"
@@ -866,7 +946,9 @@ jobs:
             arch: arm
             artifact: reformed-agent-linux-armv7-musl.tar.gz
             qemu: arm
-          - runner: ubuntu-latest
+          # Docker 29.4.2 on Ubuntu 26.04 blocks i386 networking during apt.
+          # See actions/runner-images#14790. Keep this in sync with container.
+          - runner: ubuntu-24.04
             platform: linux/386
             arch: "386"
             artifact: reformed-agent-linux-i686-musl.tar.gz
@@ -956,7 +1038,7 @@ jobs:
           # package gets one holding its signature and certificate, as SHA256SUMS
           # does. Note: Cosign keyless signatures do NOT replace native Windows
           # Authenticode or macOS Developer ID signing/notarisation.
-          for artifact in dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.msi dist/*.dmg dist/*.AppImage; do
+          for artifact in dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.msi dist/*.dmg dist/*.AppImage dist/*.mcpb; do
             cosign sign-blob --yes --bundle "${artifact}.sigstore.json" "${artifact}"
           done
       - name: Attest build provenance
@@ -970,6 +1052,7 @@ jobs:
             dist/*.msi
             dist/*.dmg
             dist/*.AppImage
+            dist/*.mcpb
       - name: Attest the CLI SBOM to each CLI archive and Linux package
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
@@ -1011,7 +1094,7 @@ jobs:
       group: release-publish
       queue: max
     if: startsWith(github.ref, 'refs/tags/')
-    needs: sign
+    needs: [sign, container-build]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -1038,6 +1121,42 @@ jobs:
         with:
           fail_on_unmatched_files: true
           files: dist/*
+
+  mcp-registry:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISHER_VERSION: v1.8.9
+      PUBLISHER_SHA256: 4d527ca8f1ced0394c962dc925c2a4a4addef441cbefd62501c875e9481823a8
+    steps:
+      - name: Download MCP Registry listing
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: registry-listing
+          path: registry
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/mcp-publisher.tar.gz" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  ${RUNNER_TEMP}/mcp-publisher.tar.gz" | sha256sum --check --strict -
+          tar -xzf "${RUNNER_TEMP}/mcp-publisher.tar.gz" -C "${RUNNER_TEMP}" mcp-publisher
+      - name: Publish to Official MCP Registry
+        run: |
+          set -euo pipefail
+          listed="$(jq -r .version registry/server.json)"
+          if [ "${listed}" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::Listing version ${listed} does not match tag ${GITHUB_REF_NAME}."
+            exit 1
+          fi
+          "${RUNNER_TEMP}/mcp-publisher" login github-oidc
+          "${RUNNER_TEMP}/mcp-publisher" publish registry/server.json
 
   release-smoke:
     needs: publish
@@ -1073,7 +1192,8 @@ jobs:
       queue: max
     if: startsWith(github.ref, 'refs/tags/')
     needs: [qualify, publish, container-build]
-    runs-on: ubuntu-latest
+    # The multi-platform build also runs apt in the 386 image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read

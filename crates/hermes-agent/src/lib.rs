@@ -48,6 +48,7 @@ pub mod sub_agent_orchestrator;
 pub mod subdirectory_hints;
 pub mod tool_call_args;
 pub mod vertex;
+pub mod workspace_delegation;
 
 // Re-export primary agent types
 pub use agent_loop::{
@@ -83,6 +84,10 @@ pub use providers_extra::{
     CopilotProvider, KimiProvider, MiniMaxProvider, NousProvider, QwenProvider,
 };
 pub use vertex::VertexProvider;
+pub use workspace_delegation::{
+    DelegationPauseController, DelegationPauseStatus, SessionWorkspaceMover,
+    SessionWorkspaceRecord, WorkspaceMoveError,
+};
 
 // Re-export rate limiting, credential pool, and fallback chain
 pub use credential_pool::CredentialPool;

@@ -3,6 +3,7 @@
 //!
 //! Mirrors the Python `acp_adapter/permissions.py` implementation.
 
+use hermes_core::sync::MutexExt;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -207,23 +208,22 @@ impl PermissionStore {
 
     /// Add a new pending permission request.
     pub fn add_pending(&self, request: PermissionRequest) {
-        self.pending.lock().unwrap().push(request);
+        self.pending.lock_or_recover().push(request);
     }
 
     /// List all pending permission requests.
     pub fn list_pending(&self) -> Vec<PermissionRequest> {
-        self.pending.lock().unwrap().clone()
+        self.pending.lock_or_recover().clone()
     }
 
     /// Resolve a pending permission request by ID.
     pub fn resolve(&self, request_id: &str, outcome: PermissionOutcome) -> bool {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock_or_recover();
         let idx = pending.iter().position(|r| r.id == request_id);
         if let Some(idx) = idx {
             pending.remove(idx);
             self.resolved
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .push((request_id.to_string(), outcome));
             true
         } else {
@@ -233,7 +233,7 @@ impl PermissionStore {
 
     /// Get resolved outcomes (drain).
     pub fn drain_resolved(&self) -> Vec<(String, PermissionOutcome)> {
-        let mut resolved = self.resolved.lock().unwrap();
+        let mut resolved = self.resolved.lock_or_recover();
         std::mem::take(&mut *resolved)
     }
 }

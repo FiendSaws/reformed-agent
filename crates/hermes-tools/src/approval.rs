@@ -3,6 +3,7 @@
 //! Checks whether a terminal command requires explicit user approval
 //! before execution, based on dangerous command patterns.
 
+use hermes_core::sync::MutexExt;
 use regex::Regex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -442,7 +443,7 @@ impl GatewayApprovalEntry {
     }
 
     pub fn result(&self) -> Option<ApprovalChoice> {
-        *self.result.lock().expect("gateway approval lock poisoned")
+        self.result.lock().ok().and_then(|guard| *guard)
     }
 
     pub fn is_resolved(&self) -> bool {
@@ -450,7 +451,7 @@ impl GatewayApprovalEntry {
     }
 
     fn resolve(&self, choice: ApprovalChoice) {
-        let mut result = self.result.lock().expect("gateway approval lock poisoned");
+        let mut result = approval_write(&self.result);
         if result.is_none() {
             *result = Some(choice);
             self.resolved.notify_all();
@@ -458,12 +459,15 @@ impl GatewayApprovalEntry {
     }
 
     pub fn wait(&self, timeout: Duration) -> Option<ApprovalChoice> {
-        let result = self.result.lock().expect("gateway approval lock poisoned");
-        let (result, _) = self
-            .resolved
-            .wait_timeout_while(result, timeout, |choice| choice.is_none())
-            .expect("gateway approval condvar poisoned");
-        *result
+        self.result
+            .lock()
+            .ok()
+            .and_then(|result| {
+                self.resolved
+                    .wait_timeout_while(result, timeout, |choice| choice.is_none())
+                    .ok()
+            })
+            .and_then(|(result, _)| *result)
     }
 }
 
@@ -540,6 +544,17 @@ fn env_var_enabled(key: &str) -> bool {
         .unwrap_or(false)
 }
 
+// Never trust approvals left by a panicking writer. Readers deny access until
+// a fresh write resets the affected state and clears poison under the lock.
+fn approval_write<T: Default>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| {
+        let mut state = poisoned.into_inner();
+        *state = T::default();
+        mutex.clear_poison();
+        state
+    })
+}
+
 /// Approve a warning pattern for this session only.
 pub fn approve_session(session_key: &str, pattern_key: &str) {
     let session_key = session_key.trim();
@@ -547,9 +562,7 @@ pub fn approve_session(session_key: &str, pattern_key: &str) {
     if session_key.is_empty() || pattern_key.is_empty() {
         return;
     }
-    SESSION_APPROVED
-        .lock()
-        .expect("session approval lock poisoned")
+    approval_write(&SESSION_APPROVED)
         .entry(session_key.to_string())
         .or_default()
         .insert(pattern_key.to_string());
@@ -561,10 +574,11 @@ pub fn approve_permanent(pattern_key: &str) {
     if pattern_key.is_empty() {
         return;
     }
-    PERMANENT_APPROVED
-        .lock()
-        .expect("permanent approval lock poisoned")
-        .insert(pattern_key.to_string());
+    approval_write(&PERMANENT_APPROVED).insert(pattern_key.to_string());
+}
+
+fn lock_query_fail_closed<T>(mutex: &Mutex<T>, check: impl FnOnce(&T) -> bool) -> bool {
+    mutex.lock().ok().is_some_and(|guard| check(&guard))
 }
 
 /// Return whether a warning pattern is approved in this session or process.
@@ -574,22 +588,19 @@ pub fn is_approved(session_key: &str, pattern_key: &str) -> bool {
     if pattern_key.is_empty() {
         return false;
     }
-    if PERMANENT_APPROVED
-        .lock()
-        .expect("permanent approval lock poisoned")
-        .contains(pattern_key)
-    {
+    if lock_query_fail_closed(&PERMANENT_APPROVED, |approved| {
+        approved.contains(pattern_key)
+    }) {
         return true;
     }
     if session_key.is_empty() {
         return false;
     }
-    SESSION_APPROVED
-        .lock()
-        .expect("session approval lock poisoned")
-        .get(session_key)
-        .map(|patterns| patterns.contains(pattern_key))
-        .unwrap_or(false)
+    lock_query_fail_closed(&SESSION_APPROVED, |approved| {
+        approved
+            .get(session_key)
+            .is_some_and(|patterns| patterns.contains(pattern_key))
+    })
 }
 
 /// Register a gateway callback that receives newly blocked command approvals.
@@ -602,8 +613,7 @@ where
         return;
     }
     GATEWAY_NOTIFY_CBS
-        .lock()
-        .expect("gateway notify lock poisoned")
+        .lock_or_recover()
         .insert(session_key.to_string(), Arc::new(callback));
 }
 
@@ -613,10 +623,7 @@ pub fn unregister_gateway_notify(session_key: &str) {
     if session_key.is_empty() {
         return;
     }
-    GATEWAY_NOTIFY_CBS
-        .lock()
-        .expect("gateway notify lock poisoned")
-        .remove(session_key);
+    GATEWAY_NOTIFY_CBS.lock_or_recover().remove(session_key);
     cancel_gateway_approvals(session_key, ApprovalChoice::Deny);
 }
 
@@ -627,8 +634,7 @@ pub fn has_blocking_approval(session_key: &str) -> bool {
         return false;
     }
     GATEWAY_QUEUES
-        .lock()
-        .expect("gateway queue lock poisoned")
+        .lock_or_recover()
         .get(session_key)
         .map(|entries| !entries.is_empty())
         .unwrap_or(false)
@@ -641,8 +647,7 @@ pub fn pending_gateway_approval_count(session_key: &str) -> usize {
         return 0;
     }
     GATEWAY_QUEUES
-        .lock()
-        .expect("gateway queue lock poisoned")
+        .lock_or_recover()
         .get(session_key)
         .map(VecDeque::len)
         .unwrap_or(0)
@@ -660,7 +665,7 @@ pub fn resolve_gateway_approval(
     }
 
     let resolved = {
-        let mut queues = GATEWAY_QUEUES.lock().expect("gateway queue lock poisoned");
+        let mut queues = GATEWAY_QUEUES.lock_or_recover();
         let Some(queue) = queues.get_mut(session_key) else {
             return 0;
         };
@@ -693,7 +698,7 @@ pub fn resolve_gateway_approval_card(
     request_id: &str,
 ) -> usize {
     let entry = {
-        let mut queues = GATEWAY_QUEUES.lock().expect("gateway queue lock poisoned");
+        let mut queues = GATEWAY_QUEUES.lock_or_recover();
         let Some(queue) = queues.get_mut(session_key.trim()) else {
             return 0;
         };
@@ -725,19 +730,14 @@ where
 {
     let id = NEXT_APPROVAL_OBSERVER_ID.fetch_add(1, Ordering::SeqCst);
     APPROVAL_OBSERVERS
-        .lock()
-        .expect("approval observer lock poisoned")
+        .lock_or_recover()
         .insert(id, Arc::new(callback));
     id
 }
 
 /// Remove a previously registered approval observer.
 pub fn unregister_approval_observer(id: u64) -> bool {
-    APPROVAL_OBSERVERS
-        .lock()
-        .expect("approval observer lock poisoned")
-        .remove(&id)
-        .is_some()
+    APPROVAL_OBSERVERS.lock_or_recover().remove(&id).is_some()
 }
 
 fn approval_surface(context: &CommandGuardContext) -> ApprovalSurface {
@@ -768,8 +768,7 @@ fn emit_approval_hook(
         choice,
     };
     let observers = APPROVAL_OBSERVERS
-        .lock()
-        .expect("approval observer lock poisoned")
+        .lock_or_recover()
         .values()
         .cloned()
         .collect::<Vec<_>>();
@@ -785,8 +784,7 @@ fn cancel_gateway_approvals(session_key: &str, choice: ApprovalChoice) -> usize 
 
 fn gateway_notify_callback(session_key: &str) -> Option<GatewayNotifyCallback> {
     GATEWAY_NOTIFY_CBS
-        .lock()
-        .expect("gateway notify lock poisoned")
+        .lock_or_recover()
         .get(session_key)
         .cloned()
 }
@@ -808,7 +806,7 @@ fn submit_gateway_approval_and_wait(
     let session_key = request.session_key.clone();
     let entry = Arc::new(GatewayApprovalEntry::new(request.clone()));
     {
-        let mut queues = GATEWAY_QUEUES.lock().expect("gateway queue lock poisoned");
+        let mut queues = GATEWAY_QUEUES.lock_or_recover();
         queues
             .entry(session_key.clone())
             .or_default()
@@ -820,7 +818,7 @@ fn submit_gateway_approval_and_wait(
     if let Some(choice) = entry.wait(timeout) {
         GatewayApprovalWaitOutcome::Resolved(choice)
     } else {
-        let mut queues = GATEWAY_QUEUES.lock().expect("gateway queue lock poisoned");
+        let mut queues = GATEWAY_QUEUES.lock_or_recover();
         if let Some(queue) = queues.get_mut(&session_key) {
             queue.retain(|candidate| !Arc::ptr_eq(candidate, &entry));
             let remove_queue = queue.is_empty();
@@ -848,10 +846,7 @@ pub fn enable_session_yolo(session_key: &str) {
     if session_key.is_empty() {
         return;
     }
-    SESSION_YOLO
-        .lock()
-        .expect("session yolo lock poisoned")
-        .insert(session_key.to_string());
+    approval_write(&SESSION_YOLO).insert(session_key.to_string());
 }
 
 /// Disable yolo approval bypass for a single session key.
@@ -860,10 +855,7 @@ pub fn disable_session_yolo(session_key: &str) {
     if session_key.is_empty() {
         return;
     }
-    SESSION_YOLO
-        .lock()
-        .expect("session yolo lock poisoned")
-        .remove(session_key);
+    approval_write(&SESSION_YOLO).remove(session_key);
 }
 
 /// Remove approval state associated with a session boundary.
@@ -873,10 +865,7 @@ pub fn clear_session(session_key: &str) {
     if session_key.is_empty() {
         return;
     }
-    SESSION_APPROVED
-        .lock()
-        .expect("session approval lock poisoned")
-        .remove(session_key);
+    approval_write(&SESSION_APPROVED).remove(session_key);
     cancel_gateway_approvals(session_key, ApprovalChoice::Deny);
     crate::gateway_approval::clear(session_key);
 }
@@ -887,10 +876,7 @@ pub fn is_session_yolo_enabled(session_key: &str) -> bool {
     if session_key.is_empty() {
         return false;
     }
-    SESSION_YOLO
-        .lock()
-        .expect("session yolo lock poisoned")
-        .contains(session_key)
+    lock_query_fail_closed(&SESSION_YOLO, |sessions| sessions.contains(session_key))
 }
 
 /// Toggle session approval bypass and return its new state.
@@ -899,7 +885,17 @@ pub fn toggle_session_yolo(session_key: &str) -> bool {
     if session_key.is_empty() {
         return false;
     }
-    let mut sessions = SESSION_YOLO.lock().expect("session yolo lock poisoned");
+    toggle_yolo(&SESSION_YOLO, session_key)
+}
+
+fn toggle_yolo(state: &Mutex<HashSet<String>>, session_key: &str) -> bool {
+    let mut sessions = state.lock_or_recover();
+    // An ambiguous toggle must never enable bypass after a failed write.
+    if state.is_poisoned() {
+        sessions.clear();
+        state.clear_poison();
+        return false;
+    }
     if sessions.remove(session_key) {
         false
     } else {
@@ -961,7 +957,7 @@ fn hardline_text_reason(
     if HARDLINE_KILL_ALL.is_match(&normalized) {
         return Some("system-wide kill");
     }
-    if stop_system.is_match(&normalized) {
+    if matches_stop_system(stop_system, &normalized) {
         return Some("host shutdown/reboot/halt");
     }
     if !sudo_password_configured && SUDO_STDIN_GUARD.is_match(&normalized) {

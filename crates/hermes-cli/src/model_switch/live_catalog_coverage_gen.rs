@@ -34,7 +34,7 @@ async fn model_catalog_filters_ids_and_returns_empty_on_failures() {
         .mount(&server)
         .await;
 
-    let ids = fetch_model_catalog_ids(client.get(format!("{}/models", server.uri()))).await;
+    let ids = fetch_model_catalog_ids("", client.get(format!("{}/models", server.uri()))).await;
     assert_eq!(ids, ["Zeta-vision", "beta"]);
 
     for (route, response) in [
@@ -57,7 +57,7 @@ async fn model_catalog_filters_ids_and_returns_empty_on_failures() {
             .expect(1)
             .mount(&server)
             .await;
-        let models = fetch_model_catalog_ids(client.get(format!("{}{route}", server.uri()))).await;
+        let models = fetch_model_catalog_ids("", client.get(format!("{}{route}", server.uri()))).await;
         assert!(models.is_empty(), "{route} returned {models:?}");
     }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -72,7 +72,7 @@ async fn model_catalog_filters_ids_and_returns_empty_on_failures() {
         drop(socket);
     };
     let (models, ()) = tokio::join!(
-        fetch_model_catalog_ids(client.get(format!("http://{addr}/models"))),
+        fetch_model_catalog_ids("", client.get(format!("http://{addr}/models"))),
         disconnect
     );
     assert!(models.is_empty());
@@ -171,8 +171,8 @@ fn deepinfra_catalog_credentials_use_env_token_and_base_url() {
     remove_env("DEEPINFRA_BASE_URL");
     let default_result = openai_compatible_catalog_credentials("deepinfra");
 
-    // An explicit base URL overrides the default and is trimmed.
-    set_env("DEEPINFRA_BASE_URL", "  https://example.invalid/v1  ");
+    // An explicit HTTPS override to a public host replaces the default and is trimmed.
+    set_env("DEEPINFRA_BASE_URL", "  https://1.1.1.1/v1  ");
     let override_result = openai_compatible_catalog_credentials("deepinfra");
 
     // A whitespace-only base URL falls back to the default.
@@ -197,7 +197,7 @@ fn deepinfra_catalog_credentials_use_env_token_and_base_url() {
     assert_eq!(
         override_result,
         Some((
-            "https://example.invalid/v1".to_string(),
+            "https://1.1.1.1/v1".to_string(),
             "deepinfra-token".to_string()
         ))
     );
@@ -212,13 +212,290 @@ fn deepinfra_catalog_credentials_use_env_token_and_base_url() {
 }
 
 #[test]
+fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
+    if run_isolated("catalogue_plugin_catalog_credentials_use_their_env_vars") {
+        return;
+    }
+
+    let names = [
+        "COREWEAVE_API_KEY",
+        "TOGETHER_API_KEY",
+        "TOGETHER_BASE_URL",
+        "REKA_API_KEY",
+        "REKA_BASE_URL",
+    ];
+    let previous: Vec<_> = names.iter().map(|name| std::env::var(name).ok()).collect();
+    for name in names {
+        remove_env(name);
+    }
+    let missing: Vec<_> = ["coreweave", "together", "reka"]
+        .map(openai_compatible_catalog_credentials)
+        .into();
+
+    set_env("COREWEAVE_API_KEY", " cw-token ");
+    set_env("TOGETHER_API_KEY", "tg-token");
+    set_env("REKA_API_KEY", "rk-token");
+    let defaults: Vec<_> = ["coreweave", "together", "reka"]
+        .map(openai_compatible_catalog_credentials)
+        .into();
+
+    set_env("TOGETHER_BASE_URL", " https://1.1.1.1/v1 ");
+    set_env("REKA_BASE_URL", "https://[2606:4700:4700::1111]/v1");
+    let overrides: Vec<_> = ["together", "reka"]
+        .map(openai_compatible_catalog_credentials)
+        .into();
+
+    let mut rejected = Vec::new();
+    for bad_url in [
+        "http://1.1.1.1/v1",
+        "https://127.0.0.1/v1",
+        "https://169.254.169.254/v1",
+        "https://metadata.google.internal/v1",
+        "not-a-url",
+    ] {
+        set_env("TOGETHER_BASE_URL", bad_url);
+        set_env("REKA_BASE_URL", bad_url);
+        rejected.push((
+            bad_url,
+            openai_compatible_catalog_credentials("together"),
+            openai_compatible_catalog_credentials("reka"),
+        ));
+    }
+
+    for (name, value) in names.into_iter().zip(previous) {
+        restore_env(name, value);
+    }
+
+    assert_eq!(missing, [None, None, None]);
+    let pair = |url: &str, token: &str| Some((url.to_string(), token.to_string()));
+    assert_eq!(
+        defaults,
+        [
+            pair("https://api.inference.wandb.ai/v1", "cw-token"),
+            pair("https://api.together.ai/v1", "tg-token"),
+            pair("https://api.reka.ai/v1", "rk-token"),
+        ]
+    );
+    assert_eq!(
+        overrides,
+        [
+            pair("https://1.1.1.1/v1", "tg-token"),
+            pair("https://[2606:4700:4700::1111]/v1", "rk-token"),
+        ]
+    );
+    for (bad_url, together, reka) in rejected {
+        assert_eq!(together, None, "together must reject {bad_url}");
+        assert_eq!(reka, None, "reka must reject {bad_url}");
+    }
+}
+
+#[test]
+fn together_catalog_keeps_only_chat_models() {
+    let payload = json!({"data": [
+        {"id": "chat-model", "type": "chat"},
+        {"id": "untyped-model"},
+        {"id": "null-typed-model", "type": null},
+        {"id": "blank-typed-model", "type": ""},
+        {"id": "embedding-model", "type": "embedding"},
+        {"id": "image-model", "type": "image"},
+        {"id": "numeric-typed-model", "type": 5},
+        {"id": "Chat-Model", "type": "chat"},
+        {"id": " spaced-model ", "type": "chat"},
+        {"id": "chat-model", "type": "chat"}
+    ]});
+    // Ids stay exactly as listed: no trimming or case folding.
+    let together = [
+        "chat-model",
+        "untyped-model",
+        "null-typed-model",
+        "blank-typed-model",
+        "Chat-Model",
+        " spaced-model ",
+    ];
+    assert_eq!(catalog_model_ids("together", &payload), together);
+    // Upstream also accepts a bare array of rows.
+    let bare = payload["data"].clone();
+    assert_eq!(catalog_model_ids("together", &bare), together);
+    assert_eq!(catalog_model_ids("together", &json!({"data": false})).len(), 0);
+    // CoreWeave keeps every row, exactly.
+    assert_eq!(catalog_model_ids("coreweave", &payload).len(), 9);
+    // Other providers trim and fold case.
+    assert_eq!(
+        catalog_model_ids("gmi", &bare),
+        [
+            "chat-model",
+            "untyped-model",
+            "null-typed-model",
+            "blank-typed-model",
+            "embedding-model",
+            "image-model",
+            "numeric-typed-model",
+            "spaced-model",
+        ]
+    );
+}
+
+#[test]
+fn catalogue_plugin_requests_send_no_query_and_togethers_user_agent() {
+    let request = |provider: &str, key: Option<&str>| {
+        openai_compatible_catalog_request(provider, "https://fixture.example/v1/", key)
+            .build()
+            .expect("request")
+    };
+    for provider in ["coreweave", "together", "reka"] {
+        assert_eq!(
+            request(provider, None).url().as_str(),
+            "https://fixture.example/v1/models",
+            "{provider}"
+        );
+    }
+    assert_eq!(
+        request("deepinfra", None).url().as_str(),
+        "https://fixture.example/v1/models?output_modalities=all"
+    );
+    let header = |provider: &str, key: Option<&str>, name: &str| {
+        request(provider, key)
+            .headers()
+            .get(name)
+            .map(|value| value.to_str().unwrap().to_string())
+    };
+    assert_eq!(
+        header("together", None, "User-Agent").as_deref(),
+        Some("HermesAgent (hermes-together-provider)")
+    );
+    assert_eq!(header("reka", None, "User-Agent"), None);
+    assert_eq!(
+        header("reka", Some(" rk-key "), "Authorization").as_deref(),
+        Some("Bearer rk-key")
+    );
+    assert_eq!(header("reka", Some("  "), "Authorization"), None);
+}
+
+#[tokio::test]
+async fn catalogue_plugin_listings_filter_rows_over_http() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": "chat-model", "type": "chat", "context_length": 64_000,
+             "supported_features": ["tools"]},
+            {"id": "embedding-model", "type": "embedding"}
+        ])))
+        .mount(&server)
+        .await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{}/models", server.uri());
+    for (provider, expected) in [
+        ("together", vec!["chat-model"]),
+        ("reka", vec!["chat-model"]),
+        ("", vec!["chat-model", "embedding-model"]),
+    ] {
+        let ids = fetch_model_catalog_ids(provider, client.get(&url)).await;
+        assert_eq!(ids, expected, "{provider:?}");
+    }
+}
+
+#[test]
+fn reka_catalog_keeps_agent_capable_models_preferred_first() {
+    let row = |id: &str| {
+        json!({
+            "id": id,
+            "context_length": 64_000,
+            "supported_features": ["tools"],
+        })
+    };
+    let with = |id: &str, field: &str, value: Value| {
+        let mut entry = row(id);
+        entry[field] = value;
+        entry
+    };
+    let payload = json!({"data": [
+        row("listed-first"),
+        row("qwen3.6-27b"),
+        with("ready", "is_ready", json!(true)),
+        with("glm5.3-flash", "output_modalities", json!(["text", "image"])),
+        row("qwen3.8-27b"),
+        with("unlisted-outputs", "output_modalities", json!([])),
+        row("q_w.e:n-1"),
+        row("\u{00e9}t\u{00e9}"),
+        row(&"m".repeat(128)),
+        row("listed-first"),
+        with("unready", "is_ready", json!(false)),
+        with("image-only", "output_modalities", json!(["image"])),
+        with("short-context", "context_length", json!(63_999)),
+        with("float-context", "context_length", json!(64_000.0)),
+        with("bool-context", "context_length", json!(true)),
+        with("text-context", "context_length", json!("64000")),
+        with("no-tools", "supported_features", json!(["reasoning"])),
+        with("odd-tools", "supported_features", json!("tools")),
+        {"id": "no-context", "supported_features": ["tools"]},
+        row(" spaced "),
+        row("slash/model"),
+        row(""),
+        row(&"m".repeat(129)),
+        json!({"context_length": 64_000, "supported_features": ["tools"]}),
+        json!("not-a-row")
+    ]});
+    assert_eq!(
+        catalog_model_ids("reka", &payload),
+        [
+            "qwen3.8-27b".to_string(),
+            "glm5.3-flash".to_string(),
+            "qwen3.6-27b".to_string(),
+            "listed-first".to_string(),
+            "ready".to_string(),
+            "unlisted-outputs".to_string(),
+            "q_w.e:n-1".to_string(),
+            "\u{00e9}t\u{00e9}".to_string(),
+            "m".repeat(128),
+        ]
+    );
+}
+
+#[test]
+fn reka_listing_records_each_models_reasoning_levels() {
+    use hermes_agent::provider_profiles::reka_model_declares_no_reasoning;
+    let row = |id: &str, levels: Option<Value>| {
+        let mut entry = json!({
+            "id": id,
+            "context_length": 64_000,
+            "supported_features": ["tools"],
+        });
+        if let Some(levels) = levels {
+            entry["reasoning_efforts"] = levels;
+        }
+        entry
+    };
+    // Fixture ids unique to this test: the record is process-wide.
+    let payload = json!([
+        row("fixture-listed-none", Some(json!([]))),
+        row("fixture-listed-some", Some(json!(["high", 3]))),
+        row("fixture-listed-unset", None),
+        // A repeated id keeps its first row's levels.
+        row("fixture-listed-none", Some(json!(["high"]))),
+        {"id": "fixture-not-agent", "reasoning_efforts": []}
+    ]);
+    catalog_model_ids("reka", &payload);
+    catalog_model_ids("gmi", &json!([row("fixture-gmi-none", Some(json!([])))]));
+    assert!(reka_model_declares_no_reasoning("fixture-listed-none"));
+    for model in [
+        "fixture-listed-some",
+        "fixture-listed-unset",
+        "fixture-not-agent",
+        "fixture-gmi-none",
+    ] {
+        assert!(!reka_model_declares_no_reasoning(model), "{model}");
+    }
+}
+
+#[test]
 fn openai_compatible_models_url_trims_trailing_slashes() {
     if run_isolated("openai_compatible_models_url_trims_trailing_slashes") {
         return;
     }
 
     assert_eq!(
-        openai_compatible_models_url("https://api.deepinfra.com/v1/openai///"),
+        openai_compatible_models_url("deepinfra", "https://api.deepinfra.com/v1/openai///"),
         "https://api.deepinfra.com/v1/openai/models?output_modalities=all"
     );
 }

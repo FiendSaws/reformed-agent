@@ -1,5 +1,6 @@
 //! AWS Bedrock Converse provider and catalog helpers.
 
+use hermes_core::sync::MutexExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -164,7 +165,7 @@ impl LlmProvider for BedrockProvider {
             )
         })?;
         let mut request = {
-            let client = self.client.lock().expect("bedrock client lock").clone();
+            let client = self.client.lock_or_recover().clone();
             client.post(url.as_str()).body(body_bytes.clone())
         };
         let anthropic_beta = bedrock_anthropic_beta_header(effective_model);

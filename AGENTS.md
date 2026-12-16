@@ -1,56 +1,63 @@
-# Hermes Rust Parity Rules
+# Reformed Agent Development Guide
 
-移植与 parity 相关改动请遵循以下约定。
+This repository contains **Reformed Agent**, a pure-Rust implementation of the Hermes Agent CLI, agent loop, tool runtime, gateway, MCP server/client, skills engine, cron scheduler, and native desktop application.
 
-## 移植任务通用约定
+See [`docs/decisions/0002-rust-runtime-no-python.md`](docs/decisions/0002-rust-runtime-no-python.md) for the runtime boundary: the installed runtime has **zero Python or Node.js dependencies**.
 
-1. 任何移植任务必须先读对应的 Python 源文件（上游 `NousResearch/hermes-agent`，版本以 `docs/parity/upstream-reference.txt` 为准；本地检出放在本仓库旁的 `../hermes-agent`）以及相关 Rust crate 目录结构。
-2. 对外 API 命名保持与 Python 侧一致（`snake_case`）。
-3. 错误类型优先使用各 crate 内已有的 `AgentError` / `ToolError`，避免随意新建平行错误体系。
-4. 日志使用 `tracing::{debug,info,warn,error}`，避免无门控的 `println!`（CLI 用户输出除外）。
-5. 异步代码使用 **tokio**，不要使用 async-std。
-6. 可对照的行为应通过 `crates/hermes-parity-tests/fixtures/<module>/*.json` 提供 golden；新增用例时同步更新 `crates/hermes-parity-tests/src/recorder.rs`（若适用）。
-7. 单个 PR 尽量只移植一个模块；commit message 使用 Conventional Commits，例如 `fix(tools): …`、`feat(cli): …`。
+## Workspace Layout
 
-## Rust 模块规模策略
+- `crates/hermes-core`: shared message, tool-call, budget, and secret-value types.
+- `crates/hermes-config`: typed YAML/JSON configuration loader, managed policy, and file-safety helpers.
+- `crates/hermes-intelligence`: model metadata, context engine, redaction, routing, and usage/pricing.
+- `crates/hermes-skills`: `SKILL.md` parser, `SkillGuard` security scanner, and skill proposals.
+- `crates/hermes-tools`: built-in tools, command approval engine, and URL/SSRF safety.
+- `crates/hermes-agent`: agent loop, session persistence (SQLite + FTS5), compaction, and subagent orchestration.
+- `crates/hermes-gateway` & `crates/hermes-desktop-gateway`: messaging platform adapters and local desktop JSON-RPC/WebSocket gateway.
+- `crates/hermes-mcp`: Model Context Protocol client and `mcp serve` server.
+- `crates/hermes-cron`: scheduled job runner and lifecycle guards.
+- `crates/hermes-cli`, `crates/hermes-cli-ui`, `crates/reformed-desktop`: CLI, terminal UI, and native Rust desktop app.
+- `crates/hermes-parity-tools`, `crates/hermes-parity-tests`, `crates/hermes-source-parity-tests`, `crates/hermes-protocol-parity-tests`: parity governance, fixture replay, and architecture checks.
 
-- 以职责边界优先拆分模块；行数只是架构烟雾报警器，不是唯一目标。
-- `<800` 行通常最理想；`800-1,500` 行若职责单一可接受。
-- `1,501-2,500` 行需要在报告中可见；`2,501-4,000` 行进入 review pressure。
-- `4,001-5,000` 行视为 exceptional，应作为后续拆分候选。
-- `>5,000` 行是硬失败，除非是 generated / vendored / 明确 allowlist 的临时例外。
-- 策略文档与 gate：`docs/architecture/rust-module-size-policy.md`，
-  `cargo test -p hermes-source-parity-tests --test rust_module_size_policy -- --nocapture`。
+## Engineering Conventions
 
-## 禁止事项
+1. **Pure Rust runtime**: implement runtime behaviour in Rust crates; avoid adding Python or Node.js runtime dependencies to the installed binaries unless an ADR updates `docs/decisions/0002-rust-runtime-no-python.md` (out-of-band parity governance scripts under `scripts/` are exempt).
+2. **Upstream parity & fixtures**: before porting behaviour, read the corresponding source in upstream `NousResearch/hermes-agent` at the pinned revision in `docs/parity/upstream-reference.txt` (using a sibling `../hermes-agent` checkout when recording golden fixtures under `crates/hermes-parity-tests/fixtures/<module>/*.json` via `crates/hermes-parity-tests/src/recorder.rs`).
+3. **Error handling**: reuse crate error types (`AgentError`, `ToolError`, `std::io::Error`) and return structured errors rather than panicking in production paths.
+4. **Logging**: use `tracing::{debug, info, warn, error}`; reserve `println!` for intentional CLI user output.
+5. **Async runtime**: use **Tokio** consistently across all crates.
+6. **Commit messages**: use Conventional Commits (for example `fix(tools): ...`, `feat(cli): ...`) and keep each pull request scoped to a cohesive module or change.
+7. **Module size & quality gates**:
+   - Keep source files focused (`<= 500` NLOC/file and `<= 50` NLOC/function for Codacy A).
+   - Hard module-size policy gate: `docs/architecture/rust-module-size-policy.md`, checked by `cargo test -p hermes-source-parity-tests --test rust_module_size_policy -- --nocapture`.
+   - Maintain 100% `codecov/patch` coverage on changed executable lines, zero Clippy warnings (`cargo clippy --workspace --all-targets -- -D warnings`), clean `cargo fmt --all --check`, and green mutation testing (`cargo-mutants`).
 
-- 不要随意改动 workspace 成员结构（新增 crate 需有明确动机并更新根 `Cargo.toml`）。
-- 新增顶层依赖须与根 `Cargo.toml` 已有版本策略一致。
-- 合并前应尽量消除新增 `clippy` 警告（全仓 `-D warnings` 为目标，当前 CI 可能仍允许存量警告）。
+## Boundaries
 
-## Parity 测试
+- Do not introduce Python or Node.js runtime dependencies into the installed binaries unless explicitly authorised by an ADR updating `docs/decisions/0002-rust-runtime-no-python.md`.
+- Do not add or split workspace crates without a clear boundary reason and root `Cargo.toml` update.
+- Do not bypass required quality gates (`cargo fmt`, `cargo clippy`, `rust_module_size_policy`, or `run-repo-ci`) or commit secrets, private local paths, or internal tracking IDs.
+- Keep top-level dependencies aligned with root `Cargo.toml` pins and `deny.toml`; ask before introducing unpinned or unlicensed dependencies.
+
+## Verification & Parity Commands
 
 ```bash
+# Format, lint, and workspace tests
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Parity fixture and governance suites
 cargo test -p hermes-parity-tests
+cargo test -p hermes-source-parity-tests
+
+# Full repository-local CI contract (Linux, macOS, and Windows with Git Bash + Python 3)
+cargo run --locked -q -p hermes-parity-tools -- run-repo-ci
 ```
 
-- 模块状态见 `crates/hermes-parity-tests/fixtures/registry.json`。
-- `fixtures/pending/` 中的内容默认不参与 `run_all_active_fixtures`。
+## Evaluation Harness
 
-Python 侧对照录制：
+`hermes-eval` writes [`RunRecord`](crates/hermes-eval/src/result.rs) results to JSON via [`JsonReporter`](crates/hermes-eval/src/reporter.rs). To run real agent rollouts with `hermes_agent::AgentLoop`, build with the `agent-loop` feature:
 
 ```bash
-cargo run -p hermes-parity-tests --bin record_fixtures
+cargo build -p hermes-eval --features agent-loop
 ```
-
-需要本仓库旁的 `../hermes-agent` Python 检出；Anthropic adapter 用例通过 `PARITY_PYTHON`（默认 `python3`）调用上游模块。无 Python 仓库时仍会输出 **checkpoint 目录哈希**（与 `checkpoint_manager`  shadow 目录命名算法一致）。
-
-## 评测结果落盘
-
-`hermes-eval` 使用 [`JsonReporter`](crates/hermes-eval/src/reporter.rs) 将 [`RunRecord`](crates/hermes-eval/src/result.rs) 写成 JSON；基线对比 / Parquet 可在其上扩展。
-
-### 真实 Agent rollout（非 Noop）
-
-构建与 `hermes-cli` 相同的 [`hermes_agent::AgentLoop`](crates/hermes-agent)，启用 crate feature **`agent-loop`** 后使用 [`AgentLoopRollout`](crates/hermes-eval/src/agent_rollout.rs) 作为 [`TaskRollout`](crates/hermes-eval/src/runner.rs) 传入 [`Runner::run`](crates/hermes-eval/src/runner.rs)：
-
-`cargo build -p hermes-eval --features agent-loop`

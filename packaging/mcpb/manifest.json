@@ -1,0 +1,67 @@
+{
+  "manifest_version": "0.3",
+  "name": "reformed-agent",
+  "display_name": "Reformed Agent",
+  "version": "@VERSION@",
+  "description": "Rust-native MCP server exposing Reformed Agent sessions, events, and approval workflows.",
+  "author": {
+    "name": "yungSNAT",
+    "url": "https://github.com/yungSNAT"
+  },
+  "homepage": "https://github.com/yungSNAT/reformed-agent",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yungSNAT/reformed-agent"
+  },
+  "license": "MIT",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/reformed-mcp",
+    "mcp_config": {
+      "command": "${__dirname}/server/reformed-mcp",
+      "args": [],
+      "platform_overrides": {
+        "darwin": {
+          "command": "${__dirname}/server/reformed-mcp"
+        },
+        "win32": {
+          "command": "${__dirname}/server/win32-x64/reformed.exe",
+          "args": ["mcp", "serve"]
+        }
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "session_list",
+      "description": "List active Reformed Agent sessions."
+    },
+    {
+      "name": "session_read",
+      "description": "Read message history from a session."
+    },
+    {
+      "name": "session_send",
+      "description": "Send a user message into a session."
+    },
+    {
+      "name": "events_poll",
+      "description": "Poll for new session events since a cursor."
+    },
+    {
+      "name": "events_wait",
+      "description": "Long-poll for the next session event."
+    },
+    {
+      "name": "approve",
+      "description": "Approve a pending permission request."
+    },
+    {
+      "name": "deny",
+      "description": "Deny a pending permission request."
+    }
+  ],
+  "compatibility": {
+    "platforms": ["win32", "linux", "darwin"]
+  }
+}

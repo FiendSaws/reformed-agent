@@ -27,13 +27,18 @@ jobs:
       - name: Install nightly and the pinned cargo-fuzz
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal
-          cargo "+$NIGHTLY" install cargo-fuzz --locked --version 0.13.2
+          cd "$RUNNER_TEMP" || exit 1
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 60 -o cargo-fuzz.tar.gz \
+            https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
+          echo 'b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  cargo-fuzz.tar.gz' | sha256sum --check --strict
+          tar -xzf cargo-fuzz.tar.gz -C "${CARGO_HOME:-$HOME/.cargo}/bin" cargo-fuzz
       - name: Fuzz for 5 minutes
         env:
           TARGET: ${{ matrix.target }}
         run: |
           mkdir -p "fuzz/corpus/$TARGET"
-          cargo "+$NIGHTLY" fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- -max_total_time=300 -rss_limit_mb=4096
+          # The Linux binary defaults to musl. Ubuntu's nightly uses GNU.
+          cargo "+$NIGHTLY" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- -max_total_time=300 -rss_limit_mb=4096
       - name: Keep the crashing input
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

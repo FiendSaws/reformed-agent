@@ -1148,6 +1148,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn workspace_snapshot_does_not_fetch_missing_objects() {
+        // Keep the independent flag check. Some builds, including Ubuntu
+        // 24.04's Git 2.43, support the environment variable alone. The core
+        // probe tests cover that case and Git builds that ignore the variable.
+        let expects_commit =
+            git_has_no_lazy_fetch() || lazy_fetch_guard() == Some(LazyFetchGuard::NoLazyFetchEnv);
         for missing in ["mailmap blob", "HEAD tree"] {
             for promisor in PROMISOR_CONFIG {
                 let tmp = tempfile::tempdir().unwrap();
@@ -1158,12 +1163,11 @@ mod tests {
                     !marker.exists(),
                     "the snapshot fetched a missing {missing} through core.sshCommand ({promisor:?})"
                 );
-                // The mailmap is optional, so git still reports the commit
-                // without it. A git without `--no-lazy-fetch` is not asked.
+                // The optional mailmap can be missing on either supported path.
                 if missing == "mailmap blob" {
                     assert_eq!(
                         block.is_some_and(|block| block.contains("Last commit:")),
-                        git_has_no_lazy_fetch(),
+                        expects_commit,
                         "{promisor:?}"
                     );
                 }

@@ -66,19 +66,19 @@ jobs:
           fi
 
           # P1: verify required CI jobs explicitly succeeded (never skipped/neutral).
-          jobs_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs" --jq '[.[].jobs[]]')"
+          jobs_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs" | jq -c '[.[].jobs[]]')"
           test_conclusion="$(printf '%s' "${jobs_json}" | jq -r '[.[] | select(.name == "test")][0].conclusion // "missing"')"
           if [ "${test_conclusion}" != "success" ]; then
             echo "::error::Required CI job 'test' on run ${run_id} has conclusion '${test_conclusion}' (expected success)."
             exit 1
           fi
-          ready_run_id="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/workflows/ci-ready.yml/runs?head_sha=${sha}&event=push&status=completed" \
-            --jq '[.[].workflow_runs[] | select(.conclusion == "success" and .path == ".github/workflows/ci-ready.yml")][0].id // empty')"
+          ready_run_id="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/workflows/ci-ready.yml/runs?head_sha=${sha}&event=push&status=completed" |
+            jq -r '[.[].workflow_runs[] | select(.conclusion == "success" and .path == ".github/workflows/ci-ready.yml")][0].id // empty')"
           if [ -z "${ready_run_id}" ]; then
             echo "::error::No passing push run of .github/workflows/ci-ready.yml found for ${sha}."
             exit 1
           fi
-          ready_jobs="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${ready_run_id}/jobs" --jq '[.[].jobs[]]')"
+          ready_jobs="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${ready_run_id}/jobs" | jq -c '[.[].jobs[]]')"
           win_conclusion="$(printf '%s' "${ready_jobs}" | jq -r '[.[] | select(.name == "windows-test")][0].conclusion // "missing"')"
           if [ "${win_conclusion}" != "success" ]; then
             echo "::error::Required CI job 'windows-test' on ci-ready run ${ready_run_id} has conclusion '${win_conclusion}' (expected success)."
@@ -86,13 +86,13 @@ jobs:
           fi
 
           # P1/P4 (R1-04): verify the exact GitHub Actions secrets workflow succeeded on push for this SHA.
-          sec_run_id="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/workflows/secrets.yml/runs?head_sha=${sha}&event=push&status=completed" \
-            --jq '[.[].workflow_runs[] | select(.conclusion == "success" and .path == ".github/workflows/secrets.yml")][0].id // empty')"
+          sec_run_id="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/workflows/secrets.yml/runs?head_sha=${sha}&event=push&status=completed" |
+            jq -r '[.[].workflow_runs[] | select(.conclusion == "success" and .path == ".github/workflows/secrets.yml")][0].id // empty')"
           if [ -z "${sec_run_id}" ]; then
             echo "::error::No passing push run of .github/workflows/secrets.yml found for ${sha}."
             exit 1
           fi
-          sec_jobs="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${sec_run_id}/jobs" --jq '[.[].jobs[] | select(.name == "secrets")]')"
+          sec_jobs="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${sec_run_id}/jobs" | jq -c '[.[].jobs[] | select(.name == "secrets")]')"
           sec_count="$(printf '%s' "${sec_jobs}" | jq 'length')"
           sec_conclusion="$(printf '%s' "${sec_jobs}" | jq -r '.[0].conclusion // "missing"')"
           if [ "${sec_count}" -ne 1 ] || [ "${sec_conclusion}" != "success" ]; then
@@ -246,13 +246,16 @@ jobs:
           cat SHA256SUMS.txt
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Sign SHA256SUMS.txt with keyless Cosign
+      - name: Sign and verify prerelease checksums
+        working-directory: release-assets
         run: |
           set -euo pipefail
-          cosign sign-blob --yes \
-            --output-signature release-assets/SHA256SUMS.txt.sig \
-            --output-certificate release-assets/SHA256SUMS.txt.pem \
-            release-assets/SHA256SUMS.txt
+          cosign sign-blob --yes --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt
+          cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json \
+            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Publish immutable GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}

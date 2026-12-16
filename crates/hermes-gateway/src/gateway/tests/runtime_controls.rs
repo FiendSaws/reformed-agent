@@ -702,8 +702,10 @@ async fn gateway_quick_alias_routes_to_builtin_command() {
     assert!(replies[0].1.contains("Status information"));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn cancelled_global_request_cannot_overtake_the_next_default() {
+    use futures::FutureExt;
+
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("config.yaml");
     std::fs::write(&path, "model: local:first\n").unwrap();
@@ -715,22 +717,12 @@ async fn cancelled_global_request_cannot_overtake_the_next_default() {
         ..GatewayConfig::default()
     })
     .await;
-    let gw = Arc::new(gw);
-    let first = Arc::clone(&gw);
-    let caller = tokio::spawn(async move {
-        first
-            .persist_gateway_default_model_to_config("local:second")
-            .await
-    });
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while gw.model_writer.try_lock().is_ok() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    caller.abort();
-    assert!(caller.await.unwrap_err().is_cancelled());
+    // With the writer free and the file locked, one poll hands the permit to
+    // the blocking writer. Dropping the pending request cancels only the caller.
+    assert!(gw
+        .persist_gateway_default_model_to_config("local:second")
+        .now_or_never()
+        .is_none());
     assert!(gw.model_writer.try_lock().is_err());
     assert_eq!(
         gw.default_model.try_read().unwrap().as_deref(),

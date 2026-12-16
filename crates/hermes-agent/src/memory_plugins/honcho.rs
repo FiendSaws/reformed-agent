@@ -12,6 +12,7 @@
 //!   2. Environment variables (`HONCHO_API_KEY`, `HONCHO_BASE_URL`)
 //!   3. Defaults
 
+use hermes_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -845,8 +846,7 @@ impl HonchoMemoryPlugin {
 
     fn config_snapshot(&self) -> Result<HonchoConfig, String> {
         self.config
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .clone()
             .ok_or_else(|| "Honcho is not active for this session.".to_string())
     }
@@ -928,7 +928,7 @@ impl HonchoMemoryPlugin {
 
     fn session_flush(&self) -> Option<(HonchoConfig, String, Value)> {
         let config = self.config_snapshot().ok()?;
-        let session_id = self.session_key.lock().unwrap().clone();
+        let session_id = self.session_key.lock_or_recover().clone();
         let template = config.endpoint("flush", "/v1/sessions/{session}/flush");
         let path = Self::apply_template(&template, "user", &session_id);
         let body = json!({
@@ -1104,10 +1104,10 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
             return;
         }
 
-        *self.recall_mode.lock().unwrap() = config.recall_mode.clone();
-        *self.session_key.lock().unwrap() = session_id.to_string();
-        *self.config.lock().unwrap() = Some(config);
-        *self.prefetch_result.lock().unwrap() = String::new();
+        *self.recall_mode.lock_or_recover() = config.recall_mode.clone();
+        *self.session_key.lock_or_recover() = session_id.to_string();
+        *self.config.lock_or_recover() = Some(config);
+        *self.prefetch_result.lock_or_recover() = String::new();
 
         tracing::info!(
             "Honcho memory plugin initialized for session {}",
@@ -1116,7 +1116,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
     }
 
     fn system_prompt_block(&self) -> String {
-        let mode = self.recall_mode.lock().unwrap().clone();
+        let mode = self.recall_mode.lock_or_recover().clone();
         match mode.as_str() {
             "context" => {
                 "# Honcho Memory\n\
@@ -1141,13 +1141,13 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
     }
 
     fn prefetch(&self, _query: &str, _session_id: &str) -> String {
-        let mode = self.recall_mode.lock().unwrap().clone();
+        let mode = self.recall_mode.lock_or_recover().clone();
         if mode == "tools" {
             return String::new();
         }
 
         let result = {
-            let mut lock = self.prefetch_result.lock().unwrap();
+            let mut lock = self.prefetch_result.lock_or_recover();
             let value = lock.clone();
             lock.clear();
             value
@@ -1159,7 +1159,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
     }
 
     fn queue_prefetch(&self, query: &str, _session_id: &str) {
-        let mode = self.recall_mode.lock().unwrap().clone();
+        let mode = self.recall_mode.lock_or_recover().clone();
         if mode == "tools" {
             return;
         }
@@ -1174,7 +1174,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
                 return;
             }
         };
-        let session_id = self.session_key.lock().unwrap().clone();
+        let session_id = self.session_key.lock_or_recover().clone();
         let out = Arc::clone(&self.prefetch_result);
         let query = trimmed.to_string();
         let max_tokens = config.context_tokens.unwrap_or(800).clamp(64, 2000);
@@ -1184,7 +1184,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
                 Ok(v) => {
                     if let Some(text) = Self::extract_text_result(&v) {
                         if !text.trim().is_empty() {
-                            *out.lock().unwrap() = text;
+                            *out.lock_or_recover() = text;
                         }
                     }
                 }
@@ -1206,7 +1206,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
                 return;
             }
         };
-        let session_id = self.session_key.lock().unwrap().clone();
+        let session_id = self.session_key.lock_or_recover().clone();
         let path = config.endpoint("messages", "/v1/sessions/{session}/messages");
         let payload = json!({
             "workspace_id": config.workspace_id,
@@ -1227,7 +1227,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
     }
 
     fn get_tool_schemas(&self) -> Vec<Value> {
-        let mode = self.recall_mode.lock().unwrap().clone();
+        let mode = self.recall_mode.lock_or_recover().clone();
         if mode == "context" {
             return Vec::new();
         }
@@ -1244,7 +1244,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
             Ok(c) => c,
             Err(e) => return json!({"error": e}).to_string(),
         };
-        let session_id = self.session_key.lock().unwrap().clone();
+        let session_id = self.session_key.lock_or_recover().clone();
         let peer = Self::extract_peer(&config, args);
 
         match tool_name {
@@ -1393,7 +1393,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
     }
 
     fn on_turn_start(&self, turn_number: u32, _message: &str) {
-        *self.turn_count.lock().unwrap() = turn_number;
+        *self.turn_count.lock_or_recover() = turn_number;
     }
 
     fn on_session_end(&self, _messages: &[Value]) {
@@ -1422,9 +1422,9 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
         if new_session_id.is_empty() {
             return;
         }
-        *self.session_key.lock().unwrap() = new_session_id.to_string();
-        *self.turn_count.lock().unwrap() = 0;
-        *self.prefetch_result.lock().unwrap() = String::new();
+        *self.session_key.lock_or_recover() = new_session_id.to_string();
+        *self.turn_count.lock_or_recover() = 0;
+        *self.prefetch_result.lock_or_recover() = String::new();
         tracing::debug!(
             "Honcho session switch: new_session={} parent={} reset={}",
             new_session_id,
@@ -1441,7 +1441,7 @@ impl MemoryProviderPlugin for HonchoMemoryPlugin {
             Ok(c) => c,
             Err(_) => return,
         };
-        let session_id = self.session_key.lock().unwrap().clone();
+        let session_id = self.session_key.lock_or_recover().clone();
         let peer = Self::resolve_user_peer_id(&config, &session_id, &runtime_user_ids_from_env());
         let template = config.endpoint("conclude", "/v1/conclusions");
         let body = json!({

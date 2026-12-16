@@ -538,6 +538,15 @@ fn tui_state_and_run_loop_helpers_cover_remaining_branches() {
         assert!(try_handle_tui_slash_command(&mut app, &mut state, "/timestamps status").await);
         assert!(!try_handle_tui_slash_command(&mut app, &mut state, "/model unknown-xyz").await);
         assert!(!try_handle_tui_slash_command(&mut app, &mut state, "/model a b").await);
+        // Aliases resolve before the curated table is consulted.
+        for (arg, provider) in [
+            ("together", Some("together")),
+            ("TogetherAI", Some("together")),
+            ("reka-ai", Some("reka")),
+            ("unknown-xyz", None),
+        ] {
+            assert_eq!(model_command_provider(arg).as_deref(), provider, "{arg}");
+        }
         assert!(!try_handle_tui_slash_command(&mut app, &mut state, "plain text").await);
     });
 

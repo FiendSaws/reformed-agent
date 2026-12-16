@@ -61,6 +61,9 @@ Both `provider` and `model` are **required**. If either is missing, the fallback
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` |
 | NVIDIA NIM | `nvidia` | `NVIDIA_API_KEY` (optional: `NVIDIA_BASE_URL`) |
 | GMI Cloud | `gmi` | `GMI_API_KEY` (optional: `GMI_BASE_URL`) |
+| CoreWeave Inference (not live-tested) | `coreweave` | `COREWEAVE_API_KEY` |
+| Together AI (not live-tested) | `together` (aliases `together-ai`, `togetherai`) | `TOGETHER_API_KEY` (optional: `TOGETHER_BASE_URL`) |
+| Reka (not live-tested) | `reka` (alias `reka-ai`) | `REKA_API_KEY` (optional: `REKA_BASE_URL`) |
 | StepFun | `stepfun` | `STEPFUN_API_KEY` (optional: `STEPFUN_BASE_URL`) |
 | Ollama Cloud | `ollama-cloud` | `OLLAMA_API_KEY` |
 | Google Gemini (OAuth) | `google-gemini-cli` | `hermes model` (Google OAuth; optional: `HERMES_GEMINI_PROJECT_ID`) |

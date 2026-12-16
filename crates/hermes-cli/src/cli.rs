@@ -318,8 +318,8 @@ pub struct ConfigArgs {
 #[derive(Debug, Clone, Args)]
 pub struct GatewayArgs {
     /// Action: "run", "start", "stop", "restart", "status", "install", "uninstall", "setup",
-    /// "migrate-legacy", or "ensure" (find or start the gateway Hermes Desktop's local mode attaches
-    /// to and print its verdict as one JSON line).
+    /// "migrate-legacy", "migrate" (with --multiplex), or "ensure" (find or start the gateway
+    /// Hermes Desktop's local mode attaches to and print its verdict as one JSON line).
     pub action: Option<String>,
     /// Compatibility flag for stale upstream docs; gateway lifecycle commands operate on all configured adapters.
     #[arg(long, hide = true)]
@@ -342,6 +342,10 @@ pub struct GatewayArgs {
     /// Dry-run for migration/install checks.
     #[arg(long)]
     pub dry_run: bool,
+    /// `migrate`: plan serving every profile (each `--profile <name>`) from the default
+    /// profile's gateway. Read-only: only the --dry-run plan exists so far.
+    #[arg(long)]
+    pub multiplex: bool,
     /// Skip confirmation prompts.
     #[arg(short = 'y', long)]
     pub yes: bool,
@@ -349,6 +353,7 @@ pub struct GatewayArgs {
     #[arg(long)]
     pub deep: bool,
     /// `ensure`: print the verdict as one JSON line (it always does; upstream's flag).
+    /// `migrate --multiplex`: print the plan as JSON.
     #[arg(long)]
     pub json: bool,
     /// `ensure`: seconds to wait for the gateway to answer.

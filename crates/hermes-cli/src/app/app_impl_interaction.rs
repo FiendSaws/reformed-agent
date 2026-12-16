@@ -136,6 +136,7 @@ impl App {
             )));
             return;
         }
+        let continuation_notice = format_reset_continuation_notice(&self.state_root, &session_id);
         self.invoke_session_lifecycle_hook(HookType::OnSessionFinalize, &session_id);
         self.notify_memory_session_switch(&session_id, "", true);
         self.messages.clear();
@@ -147,6 +148,9 @@ impl App {
         self.session_objective = None;
         self.input_history.clear();
         self.history_index = 0;
+        if let Some(notice) = continuation_notice {
+            self.push_ui_message(hermes_core::Message::system(notice));
+        }
         self.invoke_session_lifecycle_hook(HookType::OnSessionReset, &session_id);
     }
 
@@ -1033,3 +1037,54 @@ impl App {
 #[cfg(all(test, any(coverage, feature = "coverage-gen")))]
 #[path = "app_impl_interaction_coverage_gen.rs"]
 mod coverage_gen_app_app_impl_interaction;
+
+fn format_reset_continuation_notice(
+    state_root: &std::path::Path,
+    session_id: &str,
+) -> Option<String> {
+    match hermes_agent::sub_agent_orchestrator::continuation::supersede_continuations_for_session_report(
+        state_root,
+        session_id,
+        "Session reset requested by user.",
+    ) {
+        Ok(report) if !report.pending_locked_ids.is_empty() => Some(format!(
+            "Session reset: {} background subagent(s) remain busy and pending cancellation: {}.",
+            report.pending_locked_ids.len(),
+            report.pending_locked_ids.join(", ")
+        )),
+        Ok(_) => None,
+        Err(err) => Some(format!(
+            "Session reset warning: could not cancel persisted subagents ({err})."
+        )),
+    }
+}
+
+/// Builds the gateway `/stop` callback that supersedes persisted subagent
+/// continuations under `hermes_home` without coupling `hermes-gateway` to
+/// `hermes-agent`.
+pub fn build_gateway_stop_continuation_handler(
+    hermes_home: std::path::PathBuf,
+) -> hermes_gateway::SessionStopContinuationHandler {
+    std::sync::Arc::new(move |session_ids: &[String]| {
+        let mut pending = std::collections::BTreeSet::new();
+        let mut had_error = false;
+        for session_id in session_ids {
+            match hermes_agent::sub_agent_orchestrator::continuation::supersede_continuations_for_session_report(
+                &hermes_home,
+                session_id,
+                "User requested /stop for the active gateway task.",
+            ) {
+                Ok(report) => pending.extend(report.pending_locked_ids),
+                Err(_) => had_error = true,
+            }
+        }
+        hermes_gateway::StopContinuationOutcome {
+            pending_locked_ids: pending.into_iter().collect(),
+            had_error,
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "app_impl_interaction_stop_cancel_tests.rs"]
+mod stop_cancel_tests;

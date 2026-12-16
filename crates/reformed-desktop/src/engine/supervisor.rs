@@ -2,6 +2,7 @@
 //! end, back off, start again; and stop for good when asked, when the engine cannot be used, or
 //! when it keeps failing.
 
+use hermes_core::sync::MutexExt;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -108,7 +109,7 @@ struct Shared {
 
 impl Shared {
     fn set(&self, state: EngineState) {
-        *self.state.lock().unwrap() = state.clone();
+        *self.state.lock_or_recover() = state.clone();
         (self.on_change)(&state);
     }
 }
@@ -149,7 +150,7 @@ impl Supervisor {
     }
 
     pub fn state(&self) -> EngineState {
-        self.shared.state.lock().unwrap().clone()
+        self.shared.state.lock_or_recover().clone()
     }
 
     /// The app's connection to `Running(endpoint)` ended; pass that endpoint's `run`. The engine

@@ -8,6 +8,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "41 5 * * *"
   workflow_dispatch:
@@ -17,11 +18,12 @@ permissions:
 
 concurrency:
   group: audit-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
   cargo:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +38,7 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-audit@0.23.0
+          fallback: none
       # Called directly, not as `cargo audit`, so rust-toolchain.toml does not
       # make rustup install a toolchain this job never uses.
       - name: cargo audit (push and PR)
@@ -44,11 +47,28 @@ jobs:
       - name: cargo audit (scheduled)
         if: github.event_name == 'schedule'
         run: cargo-audit audit --deny warnings
+      - name: Keep the 3 unmaintained D-Bus crates inside desktop accessibility
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          # cargo-audit ignores IDs across the lockfile. Check both boundaries.
+          check_tree() {
+            cargo tree --locked --workspace --all-features --target all --color never --prefix none "$@" |
+              awk '$1 ~ /^(zbus_names|zvariant|zvariant_derive)$/ {
+                print "::error::Unexpected dependency on " $1 ". Check .cargo/audit.toml."
+                failed = 1
+              } END { exit failed }'
+          }
+          check_tree --exclude reformed-desktop
+          check_tree --prune accesskit_unix
 
   # Licence, source and yanked-crate policy from deny.toml. The runner's stable
   # cargo reads the tree, so rust-toolchain.toml installs nothing here.
   deny:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,6 +78,7 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-deny@0.22.3
+          fallback: none
       - name: cargo deny check
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -66,7 +87,7 @@ jobs:
   # Fails a pull request that adds a dependency with a moderate or worse
   # advisory, using GitHub's dependency graph for all ecosystems in the repository.
   dependency-review:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -78,19 +99,20 @@ jobs:
         with:
           fail-on-severity: moderate
 
-  # Static checks on the workflow files themselves. Installed with cargo so the
-  # job adds no Python; RUSTUP_TOOLCHAIN keeps rust-toolchain.toml out of it.
+  # The pinned installer verifies the release checksum before running zizmor.
   workflows:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install zizmor
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: cargo install zizmor --locked --version 1.33.1
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: zizmor@1.33.1
+          fallback: none
       - name: zizmor
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,6 +120,7 @@ jobs:
 
   npm:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:

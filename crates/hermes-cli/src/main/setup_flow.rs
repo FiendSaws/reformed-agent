@@ -137,6 +137,72 @@ struct SetupModelOption {
     label: &'static str,
 }
 
+/// Setup for a provider ported from an upstream catalogue plugin: its option
+/// (the label doubles as its display name), key variables and base URL. An
+/// empty `model` means upstream names no default, so setup asks for one.
+#[derive(Clone, Copy)]
+struct CataloguePluginSetup {
+    option: SetupModelOption,
+    env_keys: &'static [&'static str],
+    base_url: &'static str,
+}
+
+const CATALOGUE_PLUGIN_SETUP: [CataloguePluginSetup; 3] = [
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "coreweave",
+            model: "",
+            label: "CoreWeave Inference",
+        },
+        env_keys: &["COREWEAVE_API_KEY"],
+        base_url: provider_profiles::COREWEAVE_BASE_URL,
+    },
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "together",
+            model: "together:deepseek-ai/DeepSeek-V4.1-Flash",
+            label: "Together AI",
+        },
+        env_keys: &["TOGETHER_API_KEY"],
+        base_url: provider_profiles::TOGETHER_BASE_URL,
+    },
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "reka",
+            model: "reka:qwen3.8-27b",
+            label: "Reka",
+        },
+        env_keys: &["REKA_API_KEY"],
+        base_url: provider_profiles::REKA_BASE_URL,
+    },
+];
+
+fn catalogue_plugin_setup(provider: &str) -> Option<CataloguePluginSetup> {
+    CATALOGUE_PLUGIN_SETUP
+        .into_iter()
+        .find(|setup| setup.option.provider == provider)
+}
+
+/// Reads model IDs until one is not blank, for a provider with no default
+/// model; the end of input is an error rather than an empty model.
+fn require_model_id(input: &mut impl std::io::BufRead, label: &str) -> Result<String, AgentError> {
+    loop {
+        print!("Model ID for {label} (required): ");
+        std::io::stdout().flush().ok();
+        let mut line = String::new();
+        let read = input
+            .read_line(&mut line)
+            .map_err(|err| AgentError::Config(format!("Could not read a model ID: {err}")))?;
+        if read == 0 {
+            return Err(AgentError::Config(format!("{label} needs a model ID.")));
+        }
+        let id = line.trim();
+        if !id.is_empty() {
+            return Ok(id.to_string());
+        }
+    }
+}
+
 enum SetupOAuth {
     Nous,
     OpenAiCodex,
@@ -361,6 +427,9 @@ const SETUP_MODEL_OPTIONS: &[SetupModelOption] = &[
         model: "upstage:solar-pro3",
         label: "Upstage Solar",
     },
+    CATALOGUE_PLUGIN_SETUP[0].option,
+    CATALOGUE_PLUGIN_SETUP[1].option,
+    CATALOGUE_PLUGIN_SETUP[2].option,
     SetupModelOption {
         provider: "xiaomi",
         model: "xiaomi:mimo-v2.5-pro",
@@ -587,7 +656,7 @@ fn setup_provider_display(provider: &str) -> &'static str {
         "xiaomi" => "Xiaomi MiMo",
         "tencent-tokenhub" => "Tencent TokenHub",
         "zai" => "Z.AI / GLM",
-        _ => "Provider",
+        _ => catalogue_plugin_setup(provider).map_or("Provider", |setup| setup.option.label),
     }
 }
 
@@ -642,7 +711,7 @@ fn setup_provider_env_keys(provider: &str) -> &'static [&'static str] {
         "xiaomi" => SETUP_XIAOMI_ENV_KEYS,
         "tencent-tokenhub" => SETUP_TENCENT_TOKENHUB_ENV_KEYS,
         "zai" => SETUP_ZAI_ENV_KEYS,
-        _ => &[],
+        _ => catalogue_plugin_setup(provider).map_or(&[][..], |setup| setup.env_keys),
     }
 }
 
@@ -690,7 +759,7 @@ fn setup_provider_default_base_url(provider: &str) -> Option<&'static str> {
         "xiaomi" => Some("https://api.xiaomimimo.com/v1"),
         "tencent-tokenhub" => Some("https://tokenhub.tencentmaas.com/v1"),
         "zai" => Some("https://api.z.ai/api/paas/v4"),
-        _ => None,
+        _ => catalogue_plugin_setup(provider).map(|setup| setup.base_url),
     }
 }
 
@@ -1326,6 +1395,10 @@ async fn run_setup(cli: Cli) -> Result<(), AgentError> {
             }
         }
     }
+    if model.is_empty() {
+        let id = require_model_id(&mut stdin.lock(), selected_provider_label)?;
+        model = normalize_provider_model(&qualify_model(&id))?;
+    }
 
     // 7. Prompt for personality (full setup only).
     let personality = if full_setup {
@@ -1644,6 +1717,13 @@ mod setup_flow_cov_tests {
             let input = format!("1\n{}\ny\n", provider_idx(provider));
             run_child("run-err", &input, &[]);
         }
+
+        let coreweave_input = format!("1\n{}\n\n\ncw-required-model\n", provider_idx("coreweave"));
+        run_child(
+            "run-ok",
+            &coreweave_input,
+            &[("COREWEAVE_API_KEY", "cw-test-env")],
+        );
 
         let openrouter_idx = provider_idx("openrouter");
         let default_model = setup_provider_defaults()[openrouter_idx - 1].model;

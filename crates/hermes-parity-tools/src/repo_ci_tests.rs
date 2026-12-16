@@ -132,22 +132,106 @@ fn a_non_default_remote_and_url_reach_every_call_that_names_them() {
 }
 
 #[test]
-fn windows_is_refused_before_any_step() {
-    assert!(check_platform("windows")
-        .unwrap_err()
-        .contains("not supported on Windows"));
+fn supported_platforms_include_linux_macos_and_windows() {
     assert_eq!(check_platform("linux"), Ok(()));
     assert_eq!(check_platform("macos"), Ok(()));
+    assert_eq!(check_platform("windows"), Ok(()));
+    assert!(check_platform("plan9").unwrap_err().contains("unsupported"));
 }
 
-#[cfg(windows)]
 #[test]
-fn run_exits_with_the_refusal_on_windows() {
-    let error = run(RepoCiArgs {
-        skip_upstream_fetch: true,
-    })
-    .unwrap_err();
-    assert!(error.contains("not supported on Windows"));
+fn resolve_program_honours_parity_python_python3_probe_and_windows_bash() {
+    let custom = |name: &str| (name == "PARITY_PYTHON").then(|| "/custom/python3.12".to_string());
+    let none = |_: &str| None;
+    assert_eq!(
+        resolve_python3_with(&custom, &|c| c == "/custom/python3.12").unwrap(),
+        "/custom/python3.12"
+    );
+    assert!(resolve_python3_with(&custom, &|_| false)
+        .unwrap_err()
+        .contains("is not a working Python 3 executable"));
+    assert!(!is_python3_executable(
+        "hermes-nonexistent-python-binary-xyz"
+    ));
+    assert_eq!(
+        resolve_python3_with(&none, &|c| c == "python3").unwrap(),
+        "python3"
+    );
+    assert!(resolve_python3_with(&none, &|_| false)
+        .unwrap_err()
+        .contains("PARITY_PYTHON"));
+    assert_eq!(
+        resolve_program("python3", &custom, None),
+        "/custom/python3.12"
+    );
+    assert_eq!(resolve_program("python3", &none, Some("python")), "python");
+    assert_eq!(resolve_program("cargo", &none, None), "cargo");
+    assert_eq!(
+        spawn_with_python(
+            Path::new("."),
+            &argv(&["hermes-nonexistent-tool-xyz"]),
+            true,
+            Some("python")
+        ),
+        127
+    );
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            resolve_python3_with(&none, &|c| c == "python").unwrap(),
+            "python"
+        );
+        assert_eq!(
+            resolve_program("bash", &none, None),
+            crate::script_helpers::bash()
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(resolve_program("bash", &none, None), "bash");
+    }
+}
+
+#[test]
+fn is_python3_executable_accepts_zero_exit_and_rejects_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let script = {
+        let path = dir.path().join("fake_py.cmd");
+        std::fs::write(&path, "@exit /b 0\r\n").unwrap();
+        path
+    };
+    #[cfg(not(windows))]
+    let script = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join("fake_py");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    assert!(is_python3_executable(script.to_str().unwrap()));
+    assert!(!is_python3_executable(
+        "hermes-nonexistent-python-binary-xyz"
+    ));
+    assert_eq!(
+        resolve_platform_program("bash", Some("/win/bash.exe")),
+        "/win/bash.exe"
+    );
+    assert_eq!(
+        resolve_platform_program("cargo", Some("/win/bash.exe")),
+        "cargo"
+    );
+    assert_eq!(resolve_platform_program("bash", None), "bash");
+    let script_str = script.to_str().unwrap().to_string();
+    let with_script = move |name: &str| (name == "PARITY_PYTHON").then(|| script_str.clone());
+    assert_eq!(
+        resolve_host_python3("windows", &with_script, &is_python3_executable),
+        Ok(Some(script.to_str().unwrap().to_string()))
+    );
+    assert_eq!(
+        resolve_host_python3("linux", &with_script, &is_python3_executable),
+        Ok(None)
+    );
 }
 
 /// Commands that the hosted job and local runner execute in the same form.

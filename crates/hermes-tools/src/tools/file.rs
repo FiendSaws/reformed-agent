@@ -564,10 +564,87 @@ pub(crate) fn check_read_path_access_with(
     Ok(path.to_owned())
 }
 
+#[derive(Clone, Copy)]
 struct TailSpec {
     n: u64,
     page: u64,
     max_chars: Option<usize>,
+}
+
+/// The tail a negative `offset` asks for: the last N lines, which `limit`
+/// still bounds per page.
+fn tail_spec(params: &Value, limit: Option<u64>, unbounded: bool) -> Option<TailSpec> {
+    let n = Some(parse_int_param(params.get("offset"), DEFAULT_READ_OFFSET))
+        .filter(|n| *n < 0)
+        .map(i64::unsigned_abs)?;
+    Some(TailSpec {
+        n,
+        page: n.min(limit.unwrap_or(u64::MAX)),
+        max_chars: unbounded.then_some(DEFAULT_MAX_READ_CHARS),
+    })
+}
+
+/// The part of extracted document `text` that a tail, or `offset` and `limit`,
+/// asks for.
+fn document_window(
+    text: &str,
+    tail: Option<TailSpec>,
+    offset: Option<u64>,
+    limit: Option<u64>,
+) -> String {
+    if let Some(spec) = tail {
+        // Extracted text is valid UTF-8 in memory, so its window cannot fail.
+        let window = std::io::Cursor::new(text.as_bytes());
+        return tail_window(window, spec.n, spec.page, spec.max_chars)
+            .unwrap_or_default()
+            .join("\n");
+    }
+    let skip = usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX);
+    let take = limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+    text.lines()
+        .skip(skip)
+        .take(take)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Credits a read of `content` to the file at `path`, if it is tracked.
+async fn note_read_credit(
+    params: &Value,
+    path: &str,
+    offset: Option<u64>,
+    limit: Option<u64>,
+    content: &str,
+) {
+    if let Some(file) = crate::file_state::tracked_file(path).await {
+        crate::file_state::note_read(params, &file, offset, limit, content).await;
+    }
+}
+
+/// The text of a local document `read_file` extracts (PDF, Office,
+/// OpenDocument, EPUB or notebook) at `effective_path`, the path the read
+/// guards passed. `None` leaves the read to the ordinary path: not local, not
+/// a document, not a regular file, or a notebook that is not valid JSON.
+async fn read_local_document(
+    is_local: bool,
+    effective_path: &str,
+    raw_path: &str,
+) -> Result<Option<String>, ToolError> {
+    let Some(kind) = super::doc_extract::document_kind(effective_path).filter(|_| is_local) else {
+        return Ok(None);
+    };
+    let (file, shown) = (PathBuf::from(effective_path), raw_path.to_owned());
+    let extracted =
+        tokio::task::spawn_blocking(move || super::doc_extract::extract_file(&file, kind, &shown))
+            .await
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+    match extracted {
+        Ok(text) => Ok(text),
+        Err(_) if kind == super::doc_extract::Kind::Notebook => Ok(None),
+        Err(e) => Err(ToolError::ExecutionFailed(format!(
+            "Cannot read '{raw_path}': document extraction failed: {e}. Use terminal utilities to inspect or convert the file."
+        ))),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -734,22 +811,21 @@ impl ReadFileHandler {
         let unbounded = params.get("limit").is_none();
         let (offset, limit) = normalize_read_pagination(params.get("offset"), params.get("limit"));
         // A negative offset asks for the last N lines; limit still bounds the page.
-        let tail = Some(parse_int_param(params.get("offset"), DEFAULT_READ_OFFSET))
-            .filter(|n| *n < 0)
-            .map(i64::unsigned_abs);
-        let content = if let Some(n) = tail {
-            let spec = TailSpec {
-                n,
-                page: n.min(limit.unwrap_or(u64::MAX)),
-                max_chars: unbounded.then_some(DEFAULT_MAX_READ_CHARS),
-            };
-            self.read_tail_content(&effective_path, path, is_local, spec)
-                .await?
-        } else {
-            self.backend
+        let tail = tail_spec(&params, limit, unbounded);
+        // `raw` reads a document's file as it is, such as a notebook's JSON.
+        let extract = is_local && params.get("raw").and_then(Value::as_bool) != Some(true);
+        let document = read_local_document(extract, &effective_path, path).await?;
+        let content = match (&document, tail) {
+            (Some(text), _) => document_window(text, tail, offset, limit),
+            (None, Some(spec)) => {
+                self.read_tail_content(&effective_path, path, is_local, spec)
+                    .await?
+            }
+            (None, None) => self
+                .backend
                 .read_file(&effective_path, offset, limit)
                 .await
-                .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
+                .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?,
         };
         if unbounded && content.chars().count() > DEFAULT_MAX_READ_CHARS {
             return Err(ToolError::ExecutionFailed(format!(
@@ -757,8 +833,9 @@ impl ReadFileHandler {
             )));
         }
         // A tail earns no read credit: checking its view would load the whole file.
-        if let (None, Some(file)) = (tail, crate::file_state::tracked_file(&effective_path).await) {
-            crate::file_state::note_read(&params, &file, offset, limit, &content).await;
+        // Nor does extracted text, so write_file cannot replace a document with it.
+        if tail.is_none() && document.is_none() {
+            note_read_credit(&params, &effective_path, offset, limit, &content).await;
         }
         Ok(content)
     }
@@ -795,6 +872,13 @@ impl ToolHandler for ReadFileHandler {
             }),
         );
         props.insert(
+            "raw".into(),
+            json!({
+                "type": "boolean",
+                "description": "true reads a document's file as it is, without text extraction: a Jupyter notebook's JSON, to edit it"
+            }),
+        );
+        props.insert(
             "addressing".into(),
             json!({
                 "type": "string",
@@ -805,7 +889,7 @@ impl ToolHandler for ReadFileHandler {
 
         tool_schema(
             "read_file",
-            "Read file contents with optional offset and line limit, or list a directory. Returns the file content as a string with line numbers.",
+            "Read file contents with optional offset and line limit, or list a directory. Returns the file content as a string with line numbers. PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument (.odt, .ods, .odp), EPUB and Jupyter notebook files are read as their extracted text, which offset and limit page; raw: true reads a notebook's JSON instead, as editing it needs.",
             JsonSchema::object(props, vec!["path".into()]),
         )
     }
