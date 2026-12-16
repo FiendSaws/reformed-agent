@@ -1152,6 +1152,11 @@ pub async fn handle_cli_sessions(
                     "Prune does not accept a session ID. Use sessions delete for one session.".into(),
                 ));
             }
+            if only.is_some() || format.is_some() || output.is_some() || redact {
+                return Err(hermes_core::AgentError::Config(
+                    "Prune does not accept export options.".into(),
+                ));
+            }
             let max_age_days = prune_cutoff_for_sessions(
                 source.as_deref(),
                 older_than,

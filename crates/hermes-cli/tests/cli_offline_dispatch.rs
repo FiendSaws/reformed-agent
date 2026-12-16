@@ -87,6 +87,10 @@ async fn sessions_prune_rejects_invalid_filters_before_removing_files() {
         &["--name", "0", "365"],
         &["--id", "other", "--older-than", "0"],
         &["--session-id", "other", "--older-than", "0"],
+        &["--source", "cron", "--only", "user-prompts"],
+        &["--source", "cron", "--format", "json"],
+        &["--source", "cron", "--output", "export.md"],
+        &["--source", "cron", "--redact"],
     ] {
         let sandbox = tempfile::tempdir().unwrap();
         let sessions = sandbox.path().join("hermes/sessions");

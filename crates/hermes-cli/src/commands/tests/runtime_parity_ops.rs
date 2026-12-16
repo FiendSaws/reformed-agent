@@ -1519,6 +1519,81 @@ async fn cli_sessions_delete_removes_the_sessions_desktop_prompts() {
     assert_eq!(left, ["keep me"]);
 }
 
+#[tokio::test]
+async fn cli_sessions_prune_distinguishes_invalid_options_from_partial_removal() {
+    let _guard = test_env_lock::lock_async().await;
+    let tmp = tempdir().unwrap();
+    let _home_guard = TempHomeGuard::new(tmp.path());
+    assert_eq!(hermes_config::hermes_home(), tmp.path());
+    let sessions = tmp.path().join("sessions");
+    std::fs::create_dir_all(sessions.join("blocked.json")).unwrap();
+    std::fs::create_dir_all(sessions.join("busy.json")).unwrap();
+    let removable = sessions.join("removable.json");
+    std::fs::write(&removable, "{}").unwrap();
+
+    let prune = || CliSessionsOptions {
+        action: Some("prune".into()),
+        session: None,
+        id: None,
+        session_id: None,
+        name: None,
+        format: None,
+        only: None,
+        output: None,
+        redact: false,
+        yes: true,
+        source: None,
+        older_than: Some(0),
+    };
+    let mut only = prune();
+    only.only = Some("user-prompts".into());
+    let mut format = prune();
+    format.format = Some("json".into());
+    let mut output = prune();
+    output.output = Some("export.md".into());
+    let mut redact = prune();
+    redact.redact = true;
+    for options in [only, format, output, redact] {
+        let error = handle_cli_sessions(options).await.unwrap_err();
+        assert!(error.to_string().contains("export options"), "{error}");
+    }
+
+    let mut by_id = prune();
+    by_id.id = Some("removable".into());
+    let mut by_session_id = prune();
+    by_session_id.session_id = Some("removable".into());
+    for options in [by_id, by_session_id] {
+        let error = handle_cli_sessions(options).await.unwrap_err();
+        assert!(error.to_string().contains("session ID"), "{error}");
+    }
+    let mut blank = prune();
+    blank.source = Some("  ".into());
+    let error = handle_cli_sessions(blank).await.unwrap_err();
+    assert!(error.to_string().contains("cannot be blank"), "{error}");
+    for days in [u64::MAX, 125_000_000_000_000] {
+        let mut excessive = prune();
+        excessive.older_than = Some(days);
+        let error = handle_cli_sessions(excessive).await.unwrap_err();
+        assert!(error.to_string().contains("age is too large"), "{error}");
+    }
+    assert!(removable.is_file());
+
+    let error = handle_cli_sessions(prune()).await.unwrap_err();
+    assert!(!removable.exists());
+    assert!(
+        error.to_string().contains("Failed to prune 2 session(s)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn cli_sessions_prune_rejects_duplicate_and_invalid_days() {
+    assert!(prune_cutoff_for_sessions(None, Some(0), Some("365"), None).is_err());
+    assert!(prune_cutoff_for_sessions(None, None, Some("365"), Some("0")).is_err());
+    assert!(prune_cutoff_for_sessions(Some("cron"), None, Some("never"), None).is_err());
+    assert!(prune_cutoff_for_sessions(None, None, None, Some("no")).is_err());
+}
+
 #[test]
 fn cli_sessions_prune_uses_90_day_default_and_source_all_ages() {
     assert_eq!(
