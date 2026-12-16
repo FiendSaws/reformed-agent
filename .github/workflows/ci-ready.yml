@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-ready-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-ready-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
   # Classifies changed files on ready pull requests so heavy legs can skip
@@ -96,25 +96,14 @@ jobs:
                 release_sensitive=true
                 ;;
             esac
-            # Integration test directories outside desktop crates do not affect
-            # desktop/desktop-gateway builds; source modules stay conservative.
-            case "$f" in
-              crates/hermes-agent/tests/* | crates/hermes-app-runtime/tests/* | \
-              crates/hermes-auth/tests/* | crates/hermes-config/tests/* | \
-              crates/hermes-core/tests/* | crates/hermes-environments/tests/* | \
-              crates/hermes-intelligence/tests/* | crates/hermes-provider-runtime/tests/* | \
-              crates/hermes-skills/tests/* | crates/hermes-tool-planning/tests/* | \
-              crates/hermes-tools/tests/*)
-                continue
-                ;;
-            esac
+            # Run the heavy desktop/gateway GUI and TUI integration legs on PRs
+            # that touch desktop, gateway, TUI or workspace manifests; workspace
+            # unit tests in ci.yml/windows-test/macos-test still cover all crates,
+            # and main pushes fail open via emit_all_true above.
             case "$f" in
               Cargo.toml | Cargo.lock | rust-toolchain* | .cargo/* | third_party/* | \
               .github/workflows/ci.yml | .github/workflows/ci-ready.yml | \
-              crates/hermes-desktop-gateway/* | crates/hermes-agent/* | crates/hermes-app-runtime/* | \
-              crates/hermes-auth/* | crates/hermes-config/* | crates/hermes-core/* | \
-              crates/hermes-environments/* | crates/hermes-intelligence/* | crates/hermes-provider-runtime/* | \
-              crates/hermes-skills/* | crates/hermes-tool-planning/* | crates/hermes-tools/*)
+              crates/hermes-desktop-gateway/*)
                 desktop_gateway=true
                 desktop=true
                 ;;
@@ -607,6 +596,9 @@ jobs:
         runner: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -652,6 +644,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
       HERMES_HOME: ${{ github.workspace }}/../desktop-home
     steps:
       - name: Checkout

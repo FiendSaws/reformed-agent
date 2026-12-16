@@ -98,8 +98,41 @@ fn is_network_accessible(host: &str) -> bool {
     })
 }
 
-fn requires_auth_token_for_bind(host: &str, auth_token: Option<&str>) -> bool {
-    is_network_accessible(host) && auth_token.unwrap_or_default().trim().is_empty()
+const MIN_NETWORK_AUTH_TOKEN_LEN: usize = 32;
+const MAX_NETWORK_AUTH_TOKEN_LEN: usize = 512;
+
+fn validate_bind_auth_token(host: &str, auth_token: Option<&str>) -> Result<(), String> {
+    let raw = auth_token.unwrap_or_default();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return if is_network_accessible(host) {
+            Err(format!(
+                "Refusing to bind API server to '{host}' without auth token. Set api_server.auth_token (or API_SERVER_KEY) or bind to loopback."
+            ))
+        } else {
+            Ok(())
+        };
+    }
+    if trimmed
+        .bytes()
+        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(
+            "API server auth token must not contain control characters or embedded whitespace."
+                .to_string(),
+        );
+    }
+    if trimmed.len() > MAX_NETWORK_AUTH_TOKEN_LEN {
+        return Err(format!(
+            "API server auth token exceeds maximum length of {MAX_NETWORK_AUTH_TOKEN_LEN} bytes."
+        ));
+    }
+    if is_network_accessible(host) && trimmed.len() < MIN_NETWORK_AUTH_TOKEN_LEN {
+        return Err(format!(
+            "Refusing to bind API server to '{host}' with an auth token shorter than {MIN_NETWORK_AUTH_TOKEN_LEN} bytes."
+        ));
+    }
+    Ok(())
 }
 
 impl Default for ApiServerConfig {
@@ -503,12 +536,8 @@ impl PlatformAdapter for ApiServerAdapter {
             self.config.host, self.config.port
         );
 
-        if requires_auth_token_for_bind(&self.config.host, self.config.auth_token.as_deref()) {
-            return Err(GatewayError::Auth(format!(
-                "Refusing to bind API server to '{}' without auth token. Set api_server.auth_token (or API_SERVER_KEY) or bind to loopback.",
-                self.config.host
-            )));
-        }
+        validate_bind_auth_token(&self.config.host, self.config.auth_token.as_deref())
+            .map_err(GatewayError::Auth)?;
 
         let addr: SocketAddr = format!("{}:{}", self.config.host, self.config.port)
             .parse()

@@ -127,6 +127,13 @@ static DEFAULT_CONTEXT_LENGTHS: &[(&str, u64)] = &[
     // 1M window and the paid one with 262,144 (its model list, 17 November 2026).
     ("nemotron-3.5-lightning:free", 1_000_000),
     ("nemotron-3.5-lightning", 262_144),
+    // Reka's agent models, as the upstream Reka provider plugin bundles them
+    // (its /v1/models listing of 2 December 2026). Full ids, so the shorter
+    // `qwen`, `glm` and `deepseek` family rows do not win.
+    ("qwen3.8-27b", 262_144),
+    ("glm5.3-flash", 1_048_576),
+    ("deepseek41-flash", 1_048_576),
+    ("qwen3.6-27b", 262_144),
 ];
 
 // ---------------------------------------------------------------------------
@@ -650,6 +657,9 @@ pub fn infer_provider_from_url(base_url: &str) -> Option<&'static str> {
         ("api.deepinfra.com", "deepinfra"),
         ("api.fireworks.ai", "fireworks"),
         ("api.upstage.ai", "upstage"),
+        ("api.inference.wandb.ai", "coreweave"),
+        ("api.together.ai", "together"),
+        ("api.reka.ai", "reka"),
     ];
 
     for (pattern, provider) in mappings {
@@ -801,6 +811,18 @@ mod tests {
             get_model_context_length("unknown-model"),
             CONTEXT_PROBE_TIERS[0]
         );
+    }
+
+    #[test]
+    fn reka_models_take_their_own_context_lengths() {
+        for (model, context) in [
+            ("qwen3.8-27b", 262_144),
+            ("glm5.3-flash", 1_048_576),
+            ("deepseek41-flash", 1_048_576),
+            ("qwen3.6-27b", 262_144),
+        ] {
+            assert_eq!(get_model_context_length(model), context, "{model}");
+        }
     }
 
     #[test]
@@ -1005,6 +1027,13 @@ mod tests {
             infer_provider_from_url("https://tokenhub.tencentmaas.com/v1"),
             Some("tencent-tokenhub")
         );
+        for (url, provider) in [
+            ("https://api.inference.wandb.ai/v1", "coreweave"),
+            ("https://api.together.ai/v1", "together"),
+            ("https://api.reka.ai/v1", "reka"),
+        ] {
+            assert_eq!(infer_provider_from_url(url), Some(provider), "{url}");
+        }
         assert_eq!(infer_provider_from_url("http://localhost:8080"), None);
     }
 

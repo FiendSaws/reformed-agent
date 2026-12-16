@@ -6,6 +6,7 @@
 //! backoff and [`Clock`] abstraction, resolves a fresh one-use ticket (or endpoint) on each
 //! connect or reconnect, and refuses any non-loopback address fail-closed.
 
+use hermes_core::sync::MutexExt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -73,7 +74,7 @@ struct Shared {
 
 impl Shared {
     fn set(&self, state: AttachState, target: Option<SharedTarget>) {
-        *self.state.lock().unwrap() = state.clone();
+        *self.state.lock_or_recover() = state.clone();
         (self.on_change)(&state, target);
     }
 }
@@ -116,7 +117,7 @@ impl AttachLoop {
     }
 
     pub fn state(&self) -> AttachState {
-        self.shared.state.lock().unwrap().clone()
+        self.shared.state.lock_or_recover().clone()
     }
 
     pub fn lost_notifier(&self) -> Arc<dyn Fn(u64) + Send + Sync> {

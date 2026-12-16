@@ -27,9 +27,12 @@ pub const KNOWN_PROVIDERS: &[&str] = &[
     "alibaba-coding-plan",
     "arcee",
     "azure-foundry",
+    "coreweave",
     "deepinfra",
     "fireworks",
     "upstage",
+    "reka",
+    "together",
     "bedrock",
     "deepseek",
     "huggingface",
@@ -74,7 +77,6 @@ pub const MODELS_DEV_MERGED_PROVIDERS: &[&str] = &[
     "kilocode",
     "fireworks",
     "mistral",
-    "togetherai",
     "cohere",
     "perplexity",
     "groq",
@@ -109,6 +111,8 @@ pub const PROVIDER_ALIASES: &[(&str, &[&str])] = &[
     ("deepinfra", &["deep-infra", "deepinfra-ai"]),
     ("fireworks", &["fireworks-ai", "fw"]),
     ("upstage", &["solar"]),
+    ("together", &["together-ai", "togetherai"]),
+    ("reka", &["reka-ai"]),
 ];
 
 /// The canonical id of a lowercase alias listed in `PROVIDER_ALIASES`.
@@ -245,6 +249,9 @@ pub fn provider_api_key_env_vars(configured: &str, canonical: &str) -> &'static 
         "deepinfra" => &["DEEPINFRA_API_KEY"],
         "fireworks" => &["FIREWORKS_API_KEY"],
         "upstage" => &["UPSTAGE_API_KEY"],
+        "coreweave" => &["COREWEAVE_API_KEY"],
+        "together" => &["TOGETHER_API_KEY"],
+        "reka" => &["REKA_API_KEY"],
         "deepseek" => &["DEEPSEEK_API_KEY"],
         "huggingface" => &["HF_TOKEN"],
         "gmi" => &["GMI_API_KEY"],
@@ -303,6 +310,35 @@ mod tests {
         }
         assert_eq!(provider_for_alias("deepinfra"), None);
         assert!(provider_aliases("openai").is_empty());
+    }
+
+    #[test]
+    fn catalogue_plugin_providers_are_known_with_their_keys() {
+        for (configured, canonical, key) in [
+            ("coreweave", "coreweave", "COREWEAVE_API_KEY"),
+            ("together", "together", "TOGETHER_API_KEY"),
+            ("together-ai", "together", "TOGETHER_API_KEY"),
+            ("togetherai", "together", "TOGETHER_API_KEY"),
+            ("reka", "reka", "REKA_API_KEY"),
+            ("reka-ai", "reka", "REKA_API_KEY"),
+        ] {
+            assert_eq!(canonical_provider_id(configured), canonical, "{configured}");
+            assert_eq!(
+                super::provider_api_key_env_vars(configured, canonical),
+                &[key],
+                "{configured}"
+            );
+            assert!(known_providers().contains(&canonical), "{canonical}");
+        }
+        // Their pickers list each provider's own catalogue, not models.dev's.
+        for provider in ["coreweave", "togetherai", "reka"] {
+            let capability = provider_capability_for(provider).expect("capability");
+            assert!(!capability.models_dev_merged, "{provider}");
+        }
+        assert_eq!(
+            provider_capability_for("togetherai").unwrap().id,
+            "together"
+        );
     }
 
     #[test]

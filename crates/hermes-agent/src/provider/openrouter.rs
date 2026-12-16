@@ -14,6 +14,8 @@ pub struct OpenRouterProvider {
     pub x_title: Option<String>,
 }
 
+use hermes_core::sync::MutexExt;
+
 #[derive(Debug, Clone, Copy)]
 struct OpenRouterResponseCacheControl {
     enabled: bool,
@@ -224,7 +226,7 @@ impl OpenRouterProvider {
     fn response_cache_get(key: &str) -> Option<LlmResponse> {
         let cache = OPENROUTER_RESPONSE_CACHE
             .get_or_init(|| Mutex::new(OpenRouterResponseCache::default()));
-        let mut guard = cache.lock().expect("openrouter cache lock poisoned");
+        let mut guard = cache.lock_or_recover();
         let now = Instant::now();
         if let Some(entry) = guard.entries.get(key) {
             if now < entry.expires_at {
@@ -239,7 +241,7 @@ impl OpenRouterProvider {
     fn response_cache_insert(key: String, response: &LlmResponse, ttl_secs: u64) {
         let cache = OPENROUTER_RESPONSE_CACHE
             .get_or_init(|| Mutex::new(OpenRouterResponseCache::default()));
-        let mut guard = cache.lock().expect("openrouter cache lock poisoned");
+        let mut guard = cache.lock_or_recover();
         let now = Instant::now();
         guard.entries.insert(
             key.clone(),

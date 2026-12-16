@@ -136,7 +136,25 @@ const CURATED_PROVIDER_MODELS: &[(&str, &[&str])] = &[
         "mistral",
         &["mistral-small", "mistral-large", "pixtral-large-latest"],
     ),
-    ("togetherai", &["meta-llama/Llama-4-Maverick-17B"]),
+    // Upstream Together provider plugin's fallback models.
+    (
+        "together",
+        &[
+            "deepseek-ai/DeepSeek-V4.1-Flash",
+            "moonshotai/Kimi-K3",
+            "zai-org/GLM-5.3",
+            "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
+            "openai/gpt-oss-120b",
+        ],
+    ),
+    // Upstream Reka provider plugin's bundled agent models, in picker order.
+    (
+        "reka",
+        &["qwen3.8-27b", "glm5.3-flash", "deepseek41-flash", "qwen3.6-27b"],
+    ),
+    // Upstream's CoreWeave plugin bundles no models: the picker lists the
+    // account's live catalogue only.
+    ("coreweave", &[]),
     ("cohere", &["command-a", "command-r7b"]),
     (
         "perplexity",

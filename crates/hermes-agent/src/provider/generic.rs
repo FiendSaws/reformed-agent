@@ -606,6 +606,10 @@ impl GenericProvider {
                     concat!("Hermes-Agent/", env!("CARGO_PKG_VERSION")),
                 );
             }
+            // The Together provider plugin's profile sends its own User-Agent.
+            Some("together") => {
+                req = req.header("User-Agent", provider_profiles::TOGETHER_USER_AGENT);
+            }
             _ => {}
         }
         for (key, value) in &self.extra_headers {

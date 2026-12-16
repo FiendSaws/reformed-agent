@@ -7,6 +7,7 @@
 //! Mirrors the Python `plugins/memory/supermemory/__init__.py` at capability
 //! level while using direct HTTP requests.
 
+use hermes_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -275,8 +276,7 @@ impl SupermemoryMemoryPlugin {
 
     fn config_snapshot(&self) -> Result<SupermemoryConfig, String> {
         self.config
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .clone()
             .ok_or_else(|| "Supermemory is not configured".to_string())
     }
@@ -499,11 +499,11 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
         let config = SupermemoryConfig::load(hermes_home);
         let has_key = !config.api_key.is_empty();
 
-        *self.session_id.lock().unwrap() = session_id.to_string();
-        *self.turn_count.lock().unwrap() = 0;
-        *self.active.lock().unwrap() = has_key;
-        *self.config.lock().unwrap() = Some(config);
-        *self.prefetch_result.lock().unwrap() = String::new();
+        *self.session_id.lock_or_recover() = session_id.to_string();
+        *self.turn_count.lock_or_recover() = 0;
+        *self.active.lock_or_recover() = has_key;
+        *self.config.lock_or_recover() = Some(config);
+        *self.prefetch_result.lock_or_recover() = String::new();
 
         if has_key {
             tracing::info!("SuperMemory plugin initialized for session {}", session_id);
@@ -511,13 +511,12 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
     }
 
     fn system_prompt_block(&self) -> String {
-        if !*self.active.lock().unwrap() {
+        if !*self.active.lock_or_recover() {
             return String::new();
         }
         let tag = self
             .config
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .as_ref()
             .map(|c| c.container_tag.clone())
             .unwrap_or_else(|| DEFAULT_CONTAINER_TAG.to_string());
@@ -531,11 +530,11 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
     }
 
     fn prefetch(&self, query: &str, _session_id: &str) -> String {
-        if !*self.active.lock().unwrap() {
+        if !*self.active.lock_or_recover() {
             return String::new();
         }
         let queued = {
-            let mut lock = self.prefetch_result.lock().unwrap();
+            let mut lock = self.prefetch_result.lock_or_recover();
             let value = lock.clone();
             lock.clear();
             value
@@ -574,7 +573,7 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
     }
 
     fn sync_turn(&self, user_content: &str, assistant_content: &str, _session_id: &str) {
-        if !*self.active.lock().unwrap() {
+        if !*self.active.lock_or_recover() {
             return;
         }
         let config = match self.config_snapshot() {
@@ -612,7 +611,7 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
     }
 
     fn handle_tool_call(&self, tool_name: &str, args: &Value) -> String {
-        if !*self.active.lock().unwrap() {
+        if !*self.active.lock_or_recover() {
             return json!({"error": "Supermemory is not configured"}).to_string();
         }
         let config = match self.config_snapshot() {
@@ -714,11 +713,11 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
     }
 
     fn on_turn_start(&self, turn_number: u32, _message: &str) {
-        *self.turn_count.lock().unwrap() = turn_number;
+        *self.turn_count.lock_or_recover() = turn_number;
     }
 
     fn on_session_end(&self, messages: &[Value]) {
-        if !*self.active.lock().unwrap() {
+        if !*self.active.lock_or_recover() {
             return;
         }
         if messages.is_empty() {
@@ -728,7 +727,7 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
             Ok(c) => c,
             Err(_) => return,
         };
-        let session_id = self.session_id.lock().unwrap().clone();
+        let session_id = self.session_id.lock_or_recover().clone();
         let cleaned: Vec<Value> = messages
             .iter()
             .filter_map(|m| {
@@ -763,7 +762,7 @@ impl MemoryProviderPlugin for SupermemoryMemoryPlugin {
         if action != "add" || content.trim().is_empty() {
             return;
         }
-        if !*self.active.lock().unwrap() {
+        if !*self.active.lock_or_recover() {
             return;
         }
         let config = match self.config_snapshot() {

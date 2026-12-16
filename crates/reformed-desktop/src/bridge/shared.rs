@@ -1,5 +1,6 @@
 //! Shared persistent gateway attachment wiring for [`super::Bridge`].
 
+use hermes_core::sync::MutexExt;
 use std::sync::Arc;
 
 use crate::engine::{AttachLoop, AttachState, GatewayOwnership, SharedProvider, SharedTarget};
@@ -33,7 +34,7 @@ pub(super) fn attach_shared_bridge(
 impl Dispatcher {
     fn on_attach_state(&self, state: &AttachState, target: Option<SharedTarget>) {
         let connect = {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock_or_recover();
             if guard.shutting_down {
                 return;
             }

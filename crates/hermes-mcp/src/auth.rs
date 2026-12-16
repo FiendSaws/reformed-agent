@@ -5,6 +5,8 @@
 //! - **OAuthConfig**: OAuth2 client credentials flow implementation
 //! - **BearerTokenAuth**: Simple bearer token authentication
 
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -12,10 +14,18 @@ use tokio::time::Instant;
 use tracing::{debug, info};
 
 use crate::http_security::{
-    read_bounded_body, remaining_timeout, validate_configured_http_url, BodyReadError,
-    ConfiguredHttpClient, OAUTH_CONNECT_TIMEOUT, OAUTH_TOKEN_MAX_BYTES, OAUTH_TOTAL_TIMEOUT,
+    build_pinned_resource_client_builder, is_loopback_host, prepare_public_resource_client,
+    read_bounded_body, remaining_timeout, system_lookup_host, validate_configured_http_url,
+    BodyReadError, ResourceFetchConfig, OAUTH_CONNECT_TIMEOUT, OAUTH_TOKEN_MAX_BYTES,
+    OAUTH_TOTAL_TIMEOUT,
 };
 use crate::McpError;
+
+const OAUTH_FETCH_CONFIG: ResourceFetchConfig = ResourceFetchConfig {
+    connect_timeout: OAUTH_CONNECT_TIMEOUT,
+    total_timeout: OAUTH_TOTAL_TIMEOUT,
+    max_bytes: OAUTH_TOKEN_MAX_BYTES,
+};
 
 // ---------------------------------------------------------------------------
 // McpAuthProvider trait
@@ -151,6 +161,7 @@ impl OAuthConfig {
     /// &client_secret=...
     /// &scope=...
     /// ```
+    #[cfg(test)]
     async fn fetch_token(&self, client: &reqwest::Client) -> Result<String, McpError> {
         self.fetch_token_with_limits(client, OAUTH_TOTAL_TIMEOUT, OAUTH_TOKEN_MAX_BYTES)
             .await
@@ -189,6 +200,11 @@ impl OAuthConfig {
         ensure_auth_deadline(deadline)?;
 
         let status = response.status();
+        if status.is_redirection() {
+            return Err(McpError::Auth(format!(
+                "OAuth token endpoint redirect rejected ({status})"
+            )));
+        }
         if !status.is_success() {
             return Err(McpError::Auth(format!(
                 "Token endpoint returned {}",
@@ -202,9 +218,40 @@ impl OAuthConfig {
 
         let token_response: OAuthTokenResponse = serde_json::from_slice(&body)
             .map_err(|_| McpError::Auth("Failed to parse token response".to_string()))?;
+        if token_response.access_token.trim().is_empty() {
+            return Err(McpError::Auth(
+                "Token response contained empty access_token".to_string(),
+            ));
+        }
 
         Ok(token_response.access_token)
     }
+}
+
+pub(crate) async fn prepare_oauth_token_client_with<F, Fut>(
+    raw_token_url: &str,
+    deadline: Instant,
+    resolver: F,
+) -> Result<(reqwest::Url, reqwest::Client), McpError>
+where
+    F: FnOnce(String, u16) -> Fut,
+    Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
+{
+    let url = validate_configured_http_url(raw_token_url, "OAuth token endpoint")?;
+    if url.host_str().is_some_and(is_loopback_host) {
+        let loopback_addrs = [
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 0),
+        ];
+        let client = build_pinned_resource_client_builder(
+            Some(("localhost", &loopback_addrs)),
+            OAUTH_CONNECT_TIMEOUT,
+        )
+        .build()
+        .expect("HTTP client builds as Client::new() does");
+        return Ok((url, client));
+    }
+    prepare_public_resource_client(raw_token_url, OAUTH_FETCH_CONFIG, deadline, resolver).await
 }
 
 fn ensure_auth_deadline(deadline: Instant) -> Result<(), McpError> {
@@ -250,15 +297,22 @@ fn default_token_type() -> String {
 impl McpAuthProvider for OAuthConfig {
     async fn get_token(&self) -> Result<String, McpError> {
         debug!("Getting OAuth token via client credentials flow");
-        let url = validate_configured_http_url(&self.token_url, "OAuth token endpoint")?;
-        let clients = ConfiguredHttpClient::new(OAUTH_CONNECT_TIMEOUT);
-        self.fetch_token(clients.for_url(&url)).await
+        let deadline = Instant::now() + OAUTH_TOTAL_TIMEOUT;
+        let (_url, client) =
+            prepare_oauth_token_client_with(&self.token_url, deadline, system_lookup_host).await?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        self.fetch_token_with_limits(&client, remaining, OAUTH_TOKEN_MAX_BYTES)
+            .await
     }
 
     fn provider_type(&self) -> &str {
         "oauth2"
     }
 }
+
+#[cfg(test)]
+#[path = "auth_security_tests.rs"]
+mod security_tests;
 
 // ---------------------------------------------------------------------------
 // Tests

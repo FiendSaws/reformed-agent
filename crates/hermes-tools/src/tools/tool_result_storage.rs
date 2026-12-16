@@ -1,3 +1,4 @@
+use hermes_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -283,18 +284,12 @@ impl ToolHandler for ToolResultStorageHandler {
             "set" => {
                 let value = params.get("value").and_then(|v| v.as_str()).unwrap_or("");
                 self.store
-                    .lock()
-                    .expect("tool result storage lock poisoned")
+                    .lock_or_recover()
                     .insert(key.to_string(), value.to_string());
                 Ok(json!({"status":"stored","key":key}).to_string())
             }
             _ => {
-                let value = self
-                    .store
-                    .lock()
-                    .expect("tool result storage lock poisoned")
-                    .get(key)
-                    .cloned();
+                let value = self.store.lock_or_recover().get(key).cloned();
                 Ok(json!({"key":key,"value":value}).to_string())
             }
         }

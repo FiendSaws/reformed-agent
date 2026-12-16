@@ -13,6 +13,7 @@
 //!     background turn/memory/compression curation while keeping tools enabled.
 //!   - Working directory: `$HERMES_HOME/byterover/`
 
+use hermes_core::sync::MutexExt;
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -191,11 +192,11 @@ impl ByteRoverPlugin {
     }
 
     fn working_dir(&self) -> String {
-        self.cwd.lock().unwrap().clone()
+        self.cwd.lock_or_recover().clone()
     }
 
     fn auto_extract_enabled(&self) -> bool {
-        *self.auto_extract.lock().unwrap()
+        *self.auto_extract.lock_or_recover()
     }
 }
 
@@ -215,10 +216,10 @@ impl MemoryProviderPlugin for ByteRoverPlugin {
             .to_string();
         let _ = std::fs::create_dir_all(&cwd);
 
-        *self.cwd.lock().unwrap() = cwd;
-        *self.session_id.lock().unwrap() = session_id.to_string();
-        *self.turn_count.lock().unwrap() = 0;
-        *self.auto_extract.lock().unwrap() = load_auto_extract(hermes_home);
+        *self.cwd.lock_or_recover() = cwd;
+        *self.session_id.lock_or_recover() = session_id.to_string();
+        *self.turn_count.lock_or_recover() = 0;
+        *self.auto_extract.lock_or_recover() = load_auto_extract(hermes_home);
 
         tracing::info!(
             "ByteRover memory plugin initialized for session {}",
@@ -260,7 +261,7 @@ impl MemoryProviderPlugin for ByteRoverPlugin {
     }
 
     fn sync_turn(&self, user_content: &str, assistant_content: &str, _session_id: &str) {
-        *self.turn_count.lock().unwrap() += 1;
+        *self.turn_count.lock_or_recover() += 1;
 
         if !self.auto_extract_enabled() {
             tracing::debug!("ByteRover sync_turn skipped because auto_extract is disabled");
@@ -398,7 +399,7 @@ impl MemoryProviderPlugin for ByteRoverPlugin {
     }
 
     fn on_turn_start(&self, turn_number: u32, _message: &str) {
-        *self.turn_count.lock().unwrap() = turn_number;
+        *self.turn_count.lock_or_recover() = turn_number;
     }
 
     fn shutdown(&self) {

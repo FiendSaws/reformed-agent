@@ -1,5 +1,6 @@
 //! Start the desktop's private child and remember its endpoint for reconnects.
 
+use hermes_core::sync::MutexExt;
 use std::sync::Arc;
 
 use crate::client;
@@ -28,7 +29,7 @@ impl Bridge {
 impl Dispatcher {
     fn on_engine_state(&self, state: &EngineState) {
         let target = {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock_or_recover();
             if guard.shutting_down {
                 return;
             }

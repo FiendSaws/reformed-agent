@@ -48,6 +48,9 @@ mod canonical;
 #[cfg(test)]
 mod code_index_tests;
 mod defaults;
+mod hello_catalog;
+#[cfg(test)]
+mod hello_catalog_tests;
 mod history;
 mod host;
 mod images;
@@ -57,6 +60,9 @@ mod interrupt_tests;
 mod model;
 mod oneshot;
 pub(crate) mod profiles;
+mod project_facts;
+#[cfg(test)]
+mod project_facts_tests;
 mod proposals;
 mod pty_buffer;
 #[cfg(test)]
@@ -322,12 +328,14 @@ pub(crate) fn ready(result: Result<Value, RpcError>) -> Reply {
 const AREAS: &[&[(&str, Handler)]] = &[
     METHODS,
     defaults::METHODS,
+    hello_catalog::METHODS,
     history::METHODS,
     images::METHODS,
     interrupt::METHODS,
     model::METHODS,
     oneshot::METHODS,
     profiles::METHODS,
+    project_facts::METHODS,
     proposals::METHODS,
     pty_rpc::METHODS,
     relay::METHODS,
@@ -482,6 +490,8 @@ pub struct Chat {
     revocation_gen: Arc<std::sync::atomic::AtomicU64>,
     /// Gateway-owned PTY terminal sessions for local native desktop clients.
     pty: pty_manager::PtyManager,
+    /// Connections subscribed to `model_catalog.changed` notifications.
+    catalog_watchers: hello_catalog::CatalogWatchers,
     /// The code index turns' agents reuse ([`AgentLoop::reuse_code_index`]), so a turn reads
     /// only the files changed since the last instead of the whole working folder. One for the
     /// gateway, as every session's turns index the same folder. A turn takes it until it ends
@@ -563,6 +573,7 @@ impl Chat {
             tools: OnceLock::new(),
             revocation_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pty: pty_manager::PtyManager::default(),
+            catalog_watchers: hello_catalog::CatalogWatchers::default(),
             code_index: Mutex::default(),
         }
     }
@@ -715,6 +726,7 @@ impl Chat {
     /// Stops streaming to connection `id`, which has closed.
     pub(crate) fn disconnect(&self, id: u64) {
         self.pty.detach_conn(id);
+        self.catalog_watchers.detach(id);
         let sessions: Vec<Arc<LiveSession>> = self.lock_sessions().values().cloned().collect();
         for session in sessions {
             session.unsubscribe(id);

@@ -57,13 +57,17 @@ macro_rules! p {
 /// Complete compile-time authorization table for all gateway JSON-RPC methods.
 pub const METHOD_POLICIES: &[MethodPolicy] = &[
     // Diagnostics & readiness probes
+    p!("client.hello", S::DiagnosticsRead, NO_SID),
+    p!("i18n.catalog", S::DiagnosticsRead, NO_SID),
     p!("setup.runtime_check", S::DiagnosticsRead, NO_SID),
     p!("setup.status", S::DiagnosticsRead, NO_SID),
     p!("wake.status", S::DiagnosticsRead, NO_SID),
     p!("profiles.list", S::DiagnosticsRead, NO_SID),
     p!("commands.catalog", S::DiagnosticsRead, NO_SID),
     p!("complete.slash", S::DiagnosticsRead, NO_SID),
+    p!("machine.facts", S::DiagnosticsRead, NO_SID),
     p!("complete.path", S::HostExec, NO_SID),
+    p!("projects.tree", S::HostExec, NO_SID),
     // Session lifecycle & reads
     p!("session.create", S::SessionCreate, NO_SID),
     p!("session.list", S::SessionRead, NO_SID),

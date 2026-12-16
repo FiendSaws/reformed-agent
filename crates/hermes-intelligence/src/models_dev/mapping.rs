@@ -1,7 +1,8 @@
 //! Hermes provider ID ↔ models.dev provider ID mapping.
 //!
-//! Verbatim port of `PROVIDER_TO_MODELS_DEV` in `agent/models_dev.py`.
-//! Keep in sync when Python adds new providers.
+//! Port of `PROVIDER_TO_MODELS_DEV` in `agent/models_dev.py`. Python's
+//! `togetherai` entry is keyed by Reformed Agent's `together` id, with its
+//! aliases. Keep in sync when Python adds new providers.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -31,7 +32,10 @@ const PAIRS: &[(&str, &str)] = &[
     ("nvidia", "nvidia"),
     ("groq", "groq"),
     ("mistral", "mistral"),
+    ("together-ai", "togetherai"),
     ("togetherai", "togetherai"),
+    // Last, so `togetherai` maps back to the `together` id.
+    ("together", "togetherai"),
     ("perplexity", "perplexity"),
     ("cohere", "cohere"),
 ];
@@ -87,6 +91,10 @@ mod tests {
         assert_eq!(to_models_dev("kimi-coding"), Some("kimi-for-coding"));
         assert_eq!(to_models_dev("gemini"), Some("google"));
         assert_eq!(to_models_dev("xiaomi"), Some("xiaomi"));
+        for id in ["together", "together-ai", "togetherai"] {
+            assert_eq!(to_models_dev(id), Some("togetherai"), "{id}");
+        }
+        assert_eq!(to_hermes("togetherai"), Some("together"));
         assert_eq!(to_models_dev("nonexistent"), None);
     }
 

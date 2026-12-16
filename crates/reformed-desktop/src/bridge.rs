@@ -1,6 +1,7 @@
 //! Connects the engine supervisor to the gateway client on a dedicated off-paint FIFO consumer
 //! thread, so gateway events drain continuously even when the window is hidden or minimised.
 
+use hermes_core::sync::MutexExt;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -292,12 +293,12 @@ impl Bridge {
     /// Selects `run` as the active run, resetting status to `Starting` and clearing notifications
     /// from any prior run.
     pub fn select_run(&self, run: u64) {
-        self.state.lock().unwrap().select_run(run);
+        self.state.lock_or_recover().select_run(run);
     }
 
     /// Connects the owned gateway client to `addr` for `run`.
     pub fn connect(&self, addr: SocketAddr, token: client::Token, run: u64) {
-        let client = self.client.lock().unwrap().clone();
+        let client = self.client.lock_or_recover().clone();
         if let Some(client) = client {
             client.connect(addr, token, run);
         }
@@ -305,14 +306,14 @@ impl Bridge {
 
     /// Stores a reconnect target for headless tests or direct connections without exposing the token.
     pub fn set_reconnect_target(&self, addr: SocketAddr, token: engine::Token) {
-        self.state.lock().unwrap().last_endpoint = Some((addr, token));
+        self.state.lock_or_recover().last_endpoint = Some((addr, token));
     }
 
     /// Reconnects the client socket when disconnected, or retries session creation/replay
     /// over an already-connected transport when the chat session is disconnected.
     pub fn reconnect(&self) -> bool {
         let (session_effect, target) = {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock_or_recover();
             if guard.active_run == 0 {
                 return false;
             }
@@ -342,7 +343,7 @@ impl Bridge {
         let Some((addr, token, run)) = target else {
             return false;
         };
-        let client = self.client.lock().unwrap().clone();
+        let client = self.client.lock_or_recover().clone();
         if let (Some(client), Ok(token)) = (client, client::Token::new(token.expose().to_owned())) {
             client.connect(addr, token, run);
             true
@@ -353,7 +354,7 @@ impl Bridge {
 
     /// Restarts the supervised engine process (distinct from [`Self::reconnect`]).
     pub fn restart_engine(&self) -> bool {
-        let run = self.state.lock().unwrap().active_run;
+        let run = self.state.lock_or_recover().active_run;
         if run == 0 {
             return false;
         }
@@ -367,14 +368,14 @@ impl Bridge {
 
     /// Sends a JSON-RPC request over the owned gateway client.
     pub fn request<T: DeserializeOwned>(&self, method: &str, params: Value) -> Option<Reply<T>> {
-        let client = self.client.lock().unwrap().clone();
+        let client = self.client.lock_or_recover().clone();
         client.map(|c| c.request(method, params))
     }
 
     /// Submits `text` on the active chat session off-paint, enforcing all [`ChatState`] invariants.
     pub fn submit_prompt(&self, text: &str) -> Result<(), SubmitRejected> {
         let effect = {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock_or_recover();
             if guard.shutting_down {
                 return Err(SubmitRejected::NotReady);
             }
@@ -401,7 +402,7 @@ impl Bridge {
 
     /// On a normal close, keep the bridge alive if the identifiers cannot be saved.
     pub(crate) fn prepare_close(&self) -> Result<(), &'static str> {
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock_or_recover();
         if guard.shutting_down {
             return Ok(());
         }
@@ -413,12 +414,12 @@ impl Bridge {
     }
 
     pub(crate) fn close_without_saving(&self) {
-        self.state.lock().unwrap().shutting_down = true;
+        self.state.lock_or_recover().shutting_down = true;
     }
 
     /// Explicitly resolves an uncertain submission outcome back to idle.
     pub fn resolve_uncertainty(&self) {
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock_or_recover();
         if matches!(
             guard.chat.submit_state(),
             crate::chat::SubmitState::Uncertain { .. }
@@ -433,7 +434,7 @@ impl Bridge {
     /// Updates session model/reasoning defaults off-paint without interrupting a streaming turn.
     pub fn update_session_defaults(&self, patch: SessionDefaultsPatch) -> bool {
         let effect = {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock_or_recover();
             guard.chat.request_defaults_update(patch)
         };
         if let Some(effect) = effect {
@@ -447,7 +448,7 @@ impl Bridge {
 
     /// Closes the current gateway session without stopping the I/O thread.
     pub fn close(&self) {
-        let client = self.client.lock().unwrap().clone();
+        let client = self.client.lock_or_recover().clone();
         if let Some(client) = client {
             client.close();
         }
@@ -456,28 +457,28 @@ impl Bridge {
     /// Returns `true` only when `run` matches the currently active run (non-zero), preventing
     /// stale replies from earlier runs from mutating current UI state.
     pub fn accepts_reply(&self, run: u64) -> bool {
-        let guard = self.state.lock().unwrap();
+        let guard = self.state.lock_or_recover();
         run != 0 && guard.active_run == run
     }
 
     /// Current plain-English engine status.
     pub fn status(&self) -> Status {
-        self.state.lock().unwrap().status.clone()
+        self.state.lock_or_recover().status.clone()
     }
 
     /// Whether this bridge owns an ephemeral child gateway or attaches to a shared persistent one.
     pub fn ownership(&self) -> GatewayOwnership {
-        self.state.lock().unwrap().ownership
+        self.state.lock_or_recover().ownership
     }
 
     /// Bounded snapshot of status, active run and retained notifications.
     pub fn snapshot(&self) -> Snapshot {
-        self.state.lock().unwrap().snapshot()
+        self.state.lock_or_recover().snapshot()
     }
 
     /// A closing frame or another screen cannot acknowledge an unseen answer.
     pub(crate) fn chat_for_frame(&self, showing_chat: bool) -> ChatSnapshot {
-        let mut guard = self.state.lock().unwrap();
+        let mut guard = self.state.lock_or_recover();
         if showing_chat && !guard.shutting_down && guard.chat.can_submit() {
             guard.retire_if_settled();
         }
@@ -486,19 +487,23 @@ impl Bridge {
 
     /// Read-only snapshot of the chat state for rendering.
     pub fn chat_snapshot(&self) -> ChatSnapshot {
-        self.state.lock().unwrap().chat.snapshot()
+        self.state.lock_or_recover().chat.snapshot()
     }
 
     /// Drains all currently retained notifications in FIFO order.
     pub fn take_notifications(&self) -> Vec<Notification> {
-        self.state.lock().unwrap().notifications.drain(..).collect()
+        self.state
+            .lock_or_recover()
+            .notifications
+            .drain(..)
+            .collect()
     }
 }
 
 impl Dispatcher {
     fn connect_and_wake(&self, target: Option<(SocketAddr, client::Token, u64)>) {
         if let Some((addr, token, run)) = target {
-            let active = self.client.lock().unwrap().clone();
+            let active = self.client.lock_or_recover().clone();
             if let Some(client) = active {
                 client.connect(addr, token, run);
             }
@@ -519,7 +524,7 @@ impl Drop for Bridge {
         drop(self.attach.take());
         // 3. Close and drop the sole `Client` handle so the I/O thread exits, closes `Events`
         //    and settles all waiting replies.
-        let client = self.client.lock().unwrap().take();
+        let client = self.client.lock_or_recover().take();
         if let Some(client) = client {
             client.close();
             drop(client);
@@ -530,7 +535,7 @@ impl Drop for Bridge {
         }
         loop {
             let handles: Vec<JoinHandle<()>> =
-                std::mem::take(&mut *self.dispatcher.waiters.lock().unwrap());
+                std::mem::take(&mut *self.dispatcher.waiters.lock_or_recover());
             if handles.is_empty() {
                 break;
             }
@@ -552,7 +557,7 @@ fn spawn_consumer(
         .name("desktop-bridge".into())
         .spawn(move || {
             while let Some(event) = events.recv() {
-                let outcome = state.lock().unwrap().apply_event(event);
+                let outcome = state.lock_or_recover().apply_event(event);
                 if let Some(effect) = outcome.effect {
                     dispatcher.dispatch(effect);
                 }

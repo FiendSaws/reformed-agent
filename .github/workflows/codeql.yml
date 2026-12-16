@@ -1,6 +1,6 @@
 name: CodeQL
 
-# Custom CodeQL scanning for Rust, JavaScript/TypeScript, and GitHub Actions.
+# Custom CodeQL scanning for Rust, Python, JavaScript/TypeScript and GitHub Actions.
 # Replaces default setup so Ruby (1 generated Homebrew formula) is dropped,
 # Rust compilation is cached via Swatinem/rust-cache, and draft PRs skip scans.
 on:
@@ -15,8 +15,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
   changes:
@@ -28,6 +28,7 @@ jobs:
     outputs:
       rust: ${{ steps.classify.outputs.rust }}
       js_ts: ${{ steps.classify.outputs.js_ts }}
+      python: ${{ steps.classify.outputs.python }}
       actions: ${{ steps.classify.outputs.actions }}
     steps:
       - name: Checkout
@@ -46,6 +47,7 @@ jobs:
             {
               echo "rust=true"
               echo "js_ts=true"
+              echo "python=true"
               echo "actions=true"
             } >> "$GITHUB_OUTPUT"
           }
@@ -64,15 +66,19 @@ jobs:
 
           rust=false
           js_ts=false
+          python=false
           actions=false
 
           while IFS= read -r -d '' f; do
             [ -n "$f" ] || continue
             case "$f" in
+              *.py|*.pyi|*.pyw)
+                python=true
+                ;;
               *.md|docs/*|.github/mutation-score/*|.github/dependabot.yml|.github/ISSUE_TEMPLATE/*|.github/assets/*|LICENSE|NOTICE|CHANGELOG*)
                 # Known-safe docs/metadata paths require no CodeQL scan.
                 ;;
-              *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain*|.cargo/*|build.rs|*/build.rs|third_party/*)
+              *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain*|.cargo/*|third_party/*)
                 rust=true
                 ;;
               *.js|*.jsx|*.ts|*.tsx|*.mjs|*.cjs|ui-tui/*|website/*)
@@ -83,6 +89,7 @@ jobs:
                 if [ "$f" = ".github/workflows/codeql.yml" ]; then
                   rust=true
                   js_ts=true
+                  python=true
                 fi
                 ;;
               *)
@@ -90,6 +97,7 @@ jobs:
                 # config, scripts, etc.) so relevant CodeQL scans still run.
                 rust=true
                 js_ts=true
+                python=true
                 actions=true
                 ;;
             esac
@@ -98,6 +106,7 @@ jobs:
           {
             echo "rust=$rust"
             echo "js_ts=$js_ts"
+            echo "python=$python"
             echo "actions=$actions"
           } >> "$GITHUB_OUTPUT"
 
@@ -160,6 +169,34 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:javascript-typescript"
+
+  analyze-python:
+    name: Analyze (python)
+    needs: [changes]
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' ||
+        (!github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: python
+          build-mode: none
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:python"
 
   analyze-actions:
     name: Analyze (actions)

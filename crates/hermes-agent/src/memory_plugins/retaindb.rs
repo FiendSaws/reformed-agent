@@ -2,6 +2,7 @@
 //!
 //! Mirrors Python `plugins/memory/retaindb/__init__.py` (core memory + ingest).
 
+use hermes_core::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -206,7 +207,7 @@ impl RetainDbMemoryPlugin {
         hermes_home: &str,
         build_client: fn() -> Result<Client, String>,
     ) {
-        *self.state.lock().unwrap() = None;
+        *self.state.lock_or_recover() = None;
         let api_key = std::env::var("RETAINDB_API_KEY").unwrap_or_default();
         if api_key.is_empty() {
             return;
@@ -230,7 +231,7 @@ impl RetainDbMemoryPlugin {
             build_client().inspect_err(|e| tracing::warn!("RetainDB client build failed: {e}"))
         {
             let queue_db_path = Path::new(hermes_home).join("retaindb_queue.db");
-            *self.state.lock().unwrap() = Some(RetainState {
+            *self.state.lock_or_recover() = Some(RetainState {
                 client,
                 base,
                 token: api_key,
@@ -241,7 +242,7 @@ impl RetainDbMemoryPlugin {
                 queue_db_path,
             });
             tracing::info!("RetainDB memory plugin initialized");
-            if let Some(st) = self.state.lock().unwrap().clone() {
+            if let Some(st) = self.state.lock_or_recover().clone() {
                 ensure_retaindb_queue(&st.queue_db_path);
                 seed_retaindb_soul(&st, Path::new(hermes_home));
                 drain_retaindb_queue_async(st);
@@ -271,7 +272,7 @@ impl MemoryProviderPlugin for RetainDbMemoryPlugin {
     }
 
     fn system_prompt_block(&self) -> String {
-        let guard = self.state.lock().unwrap();
+        let guard = self.state.lock_or_recover();
         let proj = guard
             .as_ref()
             .map(|s| s.project.as_str())
@@ -285,7 +286,7 @@ impl MemoryProviderPlugin for RetainDbMemoryPlugin {
     }
 
     fn queue_prefetch(&self, query: &str, _session_id: &str) {
-        let st = match self.state.lock().unwrap().clone() {
+        let st = match self.state.lock_or_recover().clone() {
             Some(s) => s,
             None => return,
         };
@@ -295,21 +296,21 @@ impl MemoryProviderPlugin for RetainDbMemoryPlugin {
         std::thread::spawn(move || {
             if let Ok(text) = retaindb_prefetch_overlay(&st2, &q) {
                 if !text.is_empty() {
-                    *out.lock().unwrap() = text;
+                    *out.lock_or_recover() = text;
                 }
             }
         });
     }
 
     fn prefetch(&self, _query: &str, _session_id: &str) -> String {
-        let mut lock = self.prefetch_ctx.lock().unwrap();
+        let mut lock = self.prefetch_ctx.lock_or_recover();
         let r = lock.clone();
         lock.clear();
         r
     }
 
     fn sync_turn(&self, user_content: &str, assistant_content: &str, session_id: &str) {
-        let st = match self.state.lock().unwrap().clone() {
+        let st = match self.state.lock_or_recover().clone() {
             Some(s) => s,
             None => return,
         };
@@ -354,7 +355,7 @@ impl MemoryProviderPlugin for RetainDbMemoryPlugin {
     }
 
     fn handle_tool_call(&self, tool_name: &str, args: &Value) -> String {
-        let st = match self.state.lock().unwrap().as_ref() {
+        let st = match self.state.lock_or_recover().as_ref() {
             Some(s) => s.clone(),
             None => return json!({"error": "RetainDB not initialized"}).to_string(),
         };
@@ -365,7 +366,7 @@ impl MemoryProviderPlugin for RetainDbMemoryPlugin {
     }
 
     fn shutdown(&self) {
-        *self.state.lock().unwrap() = None;
+        *self.state.lock_or_recover() = None;
     }
 
     fn get_config_schema(&self) -> Option<Value> {

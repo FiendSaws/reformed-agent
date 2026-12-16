@@ -12,7 +12,10 @@ use super::DEFAULT_SUB_AGENT_TIMEOUT_SECS;
 
 #[path = "continuation_cancel.rs"]
 mod continuation_cancel;
-pub use continuation_cancel::supersede_continuations_for_session;
+pub use continuation_cancel::{
+    supersede_continuations_for_session, supersede_continuations_for_session_report,
+    SessionCancellationReport,
+};
 
 #[cfg(test)]
 #[path = "continuation_tests.rs"]

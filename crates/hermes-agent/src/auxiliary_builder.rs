@@ -56,6 +56,9 @@ mod default_base_urls {
     pub const DEEPINFRA: &str = "https://api.deepinfra.com/v1/openai";
     pub const FIREWORKS: &str = "https://api.fireworks.ai/inference/v1";
     pub const UPSTAGE: &str = "https://api.upstage.ai/v1";
+    pub const COREWEAVE: &str = crate::provider_profiles::COREWEAVE_BASE_URL;
+    pub const TOGETHER: &str = crate::provider_profiles::TOGETHER_BASE_URL;
+    pub const REKA: &str = crate::provider_profiles::REKA_BASE_URL;
     pub const TENCENT_TOKENHUB: &str = "https://tokenhub.tencentmaas.com/v1";
 }
 
@@ -459,7 +462,9 @@ fn canonical_provider_label(provider: &str) -> String {
                 .to_string()
         }
         "openai-codex" | "codex" => "openai-codex".to_string(),
-        other => other.to_string(),
+        other => hermes_core::providers::provider_for_alias(other)
+            .unwrap_or(other)
+            .to_string(),
     }
 }
 
@@ -528,6 +533,9 @@ fn provider_api_key_from_env(label: &str) -> Option<String> {
         "deepinfra" => &["DEEPINFRA_API_KEY"],
         "fireworks" => &["FIREWORKS_API_KEY"],
         "upstage" => &["UPSTAGE_API_KEY"],
+        "coreweave" => &["COREWEAVE_API_KEY"],
+        "together" => &["TOGETHER_API_KEY"],
+        "reka" => &["REKA_API_KEY"],
         "arcee" => &["ARCEEAI_API_KEY", "ARCEE_API_KEY"],
         "ollama-cloud" => &["OLLAMA_API_KEY"],
         _ => &[],
@@ -563,6 +571,9 @@ fn default_base_url(label: &str) -> Option<&'static str> {
         "deepinfra" => Some(default_base_urls::DEEPINFRA),
         "fireworks" => Some(default_base_urls::FIREWORKS),
         "upstage" => Some(default_base_urls::UPSTAGE),
+        "coreweave" => Some(default_base_urls::COREWEAVE),
+        "together" => Some(default_base_urls::TOGETHER),
+        "reka" => Some(default_base_urls::REKA),
         _ => None,
     }
 }
@@ -626,7 +637,7 @@ fn register_direct_key(
     summary.registered.push(label.to_string());
 }
 
-/// An OpenAI-compatible auxiliary provider. GMI and xAI keep their profile so
+/// An OpenAI-compatible auxiliary provider. GMI, xAI and Together keep their profile so
 /// auxiliary requests carry upstream's User-Agent, as main-model requests do;
 /// other profiles' request shaping stays off in the auxiliary chain.
 pub(crate) fn direct_key_provider(
@@ -637,7 +648,7 @@ pub(crate) fn direct_key_provider(
 ) -> GenericProvider {
     let provider = GenericProvider::new(base_url, api_key, model);
     match provider_profiles::canonical_provider_profile_id(label) {
-        Some(profile @ ("gmi" | "xai")) => provider.with_provider_profile(profile),
+        Some(profile @ ("gmi" | "xai" | "together")) => provider.with_provider_profile(profile),
         _ => provider,
     }
 }
@@ -728,6 +739,50 @@ mod tests {
     }
 
     #[test]
+    fn catalogue_plugin_providers_resolve_labels_endpoints_and_keys() {
+        for (provider, label, base_url) in [
+            (
+                "coreweave",
+                "coreweave",
+                "https://api.inference.wandb.ai/v1",
+            ),
+            ("together", "together", "https://api.together.ai/v1"),
+            ("together-ai", "together", "https://api.together.ai/v1"),
+            ("togetherai", "together", "https://api.together.ai/v1"),
+            ("reka", "reka", "https://api.reka.ai/v1"),
+            ("reka-ai", "reka", "https://api.reka.ai/v1"),
+        ] {
+            assert_eq!(canonical_provider_label(provider), label, "{provider}");
+            assert_eq!(default_base_url(label), Some(base_url), "{label}");
+        }
+        assert_eq!(
+            canonical_provider_label("fixture-provider"),
+            "fixture-provider"
+        );
+
+        // Read under the lock, assert after releasing it, so a failure
+        // cannot poison the lock for other tests.
+        let keys = [
+            ("coreweave", "COREWEAVE_API_KEY"),
+            ("together", "TOGETHER_API_KEY"),
+            ("reka", "REKA_API_KEY"),
+        ];
+        let read = {
+            let _lock = crate::agent_loop::tests::env_test_lock();
+            let _guard = EnvGuard::clear();
+            keys.map(|(label, key)| {
+                let unset = provider_api_key_from_env(label);
+                std::env::set_var(key, " fixture-key ");
+                (unset, provider_api_key_from_env(label))
+            })
+        };
+        for ((label, _), (unset, set)) in keys.into_iter().zip(read) {
+            assert_eq!(unset, None, "{label}");
+            assert_eq!(set.as_deref(), Some("fixture-key"), "{label}");
+        }
+    }
+
+    #[test]
     fn main_runtime_skips_incomplete_configuration_and_unknown_endpoint() {
         let mut builder = AuxiliaryClient::builder();
         let mut summary = AuxiliaryWiringSummary {
@@ -772,6 +827,9 @@ mod tests {
         "TOKENHUB_API_KEY",
         "DEEPINFRA_API_KEY",
         "FIREWORKS_API_KEY",
+        "COREWEAVE_API_KEY",
+        "TOGETHER_API_KEY",
+        "REKA_API_KEY",
         "DEEPSEEK_API_KEY",
         "DASHSCOPE_API_KEY",
         "GITHUB_COPILOT_TOKEN",

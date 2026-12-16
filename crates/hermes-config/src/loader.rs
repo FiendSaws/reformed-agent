@@ -11,7 +11,7 @@ use crate::config::{
     DisplayConfig, GatewayConfig, ProxyConfig, TerminalBackendType, TerminalConfig,
     TerminalHomeMode, VertexConfig, WebConfig,
 };
-use crate::merge::{deep_merge, merge_configs};
+use crate::merge::{config_as_json, deep_merge, merge_configs};
 use crate::paths;
 
 const MANAGED_SCOPE_ENV: &str = "HERMES_MANAGED_DIR";
@@ -1487,7 +1487,8 @@ fn sanitize_env_file_if_needed(path: &Path) {
     }
 }
 
-fn sanitize_env_lines(contents: &str) -> String {
+/// Apply the startup assignment repairs in memory without writing to the profile.
+pub fn sanitize_env_lines(contents: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for line in contents.lines() {
         out.extend(split_concatenated_assignments(line));
@@ -1864,7 +1865,7 @@ pub fn load_config_keeping_env(home_dir: Option<&str>) -> Result<GatewayConfig, 
 
     // Literal credentials in the config files are secrets the process now
     // holds; redaction and the tool registry match them exactly.
-    register_config_secrets(serde_json::to_value(&config));
+    register_config_secrets(config_as_json(&config));
 
     Ok(config)
 }
@@ -1891,8 +1892,8 @@ fn apply_managed_config_overlay(
     overlay: &serde_json::Value,
     overlay_env_sources: &std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
-    let mut base = serde_json::to_value(&*config)
-        .map_err(|err| format!("failed to serialize base config: {err}"))?;
+    let mut base =
+        config_as_json(config).map_err(|err| format!("failed to serialize base config: {err}"))?;
     merge_managed_overlay(&mut base, overlay);
     let mut merged = serde_json::from_value::<GatewayConfig>(base)
         .map_err(|err| format!("failed to apply config overlay: {err}"))?;
@@ -1910,6 +1911,12 @@ fn apply_managed_config_overlay(
                 .get(name)
                 .and_then(|p| p.api_key_env_source.clone())
         };
+    }
+    if overlay
+        .get("gateway")
+        .is_none_or(|gateway| gateway.is_object() && gateway.get("profile_routes").is_none())
+    {
+        merged.gateway.profile_routes = config.gateway.profile_routes.take();
     }
     merged.home_dir = config.home_dir.take();
     *config = merged;
@@ -2277,7 +2284,6 @@ fn mark_platform_enabled_explicit(root: &mut serde_yaml::Value, platform: &str) 
     let platforms_key = serde_yaml::Value::String("platforms".to_string());
     let platform_key = serde_yaml::Value::String(platform.to_string());
     let enabled_key = serde_yaml::Value::String("enabled".to_string());
-    let extra_key = serde_yaml::Value::String("extra".to_string());
     let marker_key = serde_yaml::Value::String("_enabled_explicit".to_string());
 
     let Some(serde_yaml::Value::Mapping(platforms)) = root_map.get_mut(&platforms_key) else {
@@ -2290,12 +2296,8 @@ fn mark_platform_enabled_explicit(root: &mut serde_yaml::Value, platform: &str) 
         return;
     }
 
-    let extra_entry = platform_block
-        .entry(extra_key)
-        .or_insert_with(|| serde_yaml::Value::Mapping(serde_yaml::Mapping::new()));
-    if let serde_yaml::Value::Mapping(extra_map) = extra_entry {
-        extra_map.insert(marker_key, serde_yaml::Value::Bool(true));
-    }
+    // PlatformConfig flattens extra keys into the platform mapping.
+    platform_block.insert(marker_key, serde_yaml::Value::Bool(true));
 }
 
 fn normalize_platform_aliases(config: &mut GatewayConfig) {
@@ -2361,7 +2363,7 @@ fn comma_separated_values(raw: &str) -> Vec<String> {
 
 /// Load `config.yaml` from disk if it exists; otherwise return defaults (no env merge).
 pub fn load_user_config_file(path: &Path) -> Result<GatewayConfig, ConfigError> {
-    if path.exists() {
+    if path.try_exists().map_err(io_to_config_error)? {
         let mut cfg = load_from_yaml_preserving_env_refs(path)?;
         normalize_platform_aliases(&mut cfg);
         normalize_provider_secrets(&mut cfg);

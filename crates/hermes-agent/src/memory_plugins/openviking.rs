@@ -2,6 +2,7 @@
 //!
 //! Mirrors Python `plugins/memory/openviking/__init__.py` (HTTP subset).
 
+use hermes_core::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -318,7 +319,7 @@ fn drain_writers_for_session(
     let deadline = Instant::now() + timeout;
     loop {
         let finished = {
-            let mut guard = writers.lock().unwrap();
+            let mut guard = writers.lock_or_recover();
             let mut finished = Vec::new();
             let mut pending = Vec::new();
             let remove_session = {
@@ -350,8 +351,7 @@ fn drain_writers_for_session(
             }
         }
         if writers
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .get(session_id)
             .is_none_or(|handles| handles.is_empty())
         {
@@ -476,10 +476,10 @@ impl OpenVikingMemoryPlugin {
         hermes_home: &str,
         build_client: fn() -> Result<Client, String>,
     ) {
-        *self.state.lock().unwrap() = None;
+        *self.state.lock_or_recover() = None;
         let config = OpenVikingConfig::load(hermes_home);
         let api_key_type = config.api_key_type.clone();
-        *self.recall.lock().unwrap() = config.recall.clone();
+        *self.recall.lock_or_recover() = config.recall.clone();
         if let Ok(client) = build_client().inspect_err(|e| tracing::warn!("OpenViking client: {e}"))
         {
             let st = VikingState {
@@ -502,7 +502,7 @@ impl OpenVikingMemoryPlugin {
                 .map(|r| r.status().is_success())
                 .unwrap_or(false)
             {
-                *self.state.lock().unwrap() = Some(st);
+                *self.state.lock_or_recover() = Some(st);
                 tracing::info!(
                     "OpenViking memory plugin initialized ({api_key_type} credential mode)"
                 );
@@ -524,8 +524,7 @@ impl OpenVikingMemoryPlugin {
         }
         let handle = std::thread::spawn(job);
         self.inflight_writers
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .entry(session_id)
             .or_default()
             .push(handle);
@@ -543,7 +542,7 @@ impl OpenVikingMemoryPlugin {
             return;
         }
         let (sid, stc) = {
-            let mut lock = self.state.lock().unwrap();
+            let mut lock = self.state.lock_or_recover();
             let st = match lock.as_mut() {
                 Some(s) => s,
                 None => return,
@@ -629,7 +628,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
     }
 
     fn system_prompt_block(&self) -> String {
-        let guard = self.state.lock().unwrap();
+        let guard = self.state.lock_or_recover();
         let ep = guard.as_ref().map(|s| s.endpoint.as_str()).unwrap_or("");
         if ep.is_empty() {
             return String::new();
@@ -643,7 +642,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
     }
 
     fn prefetch(&self, query: &str, session_id: &str) -> String {
-        let st = match self.state.lock().unwrap().clone() {
+        let st = match self.state.lock_or_recover().clone() {
             Some(s) => s,
             None => return String::new(),
         };
@@ -651,7 +650,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
         if query.chars().count() < RECALL_QUERY_MIN_CHARS {
             return String::new();
         }
-        let recall = self.recall.lock().unwrap().clone();
+        let recall = self.recall.lock_or_recover().clone();
         let session_id = match session_id.trim() {
             "" => st.session_id.trim(),
             session_id => session_id,
@@ -696,7 +695,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
     }
 
     fn on_session_end(&self, _messages: &[Value]) {
-        let st = match self.state.lock().unwrap().clone() {
+        let st = match self.state.lock_or_recover().clone() {
             Some(s) => s,
             None => return,
         };
@@ -717,8 +716,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
         if commit_openviking_session(&st) {
             if let Some(current) = self
                 .state
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .as_mut()
                 .filter(|c| c.session_id == st.session_id)
             {
@@ -732,9 +730,9 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
         if new_session_id.is_empty() {
             return;
         }
-        *self.prefetch.lock().unwrap() = String::new();
+        *self.prefetch.lock_or_recover() = String::new();
         let old_state = {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock_or_recover();
             let Some(st) = guard.as_mut() else {
                 return;
             };
@@ -759,7 +757,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
         if !action.trim().eq_ignore_ascii_case("add") || content.trim().is_empty() {
             return;
         }
-        let st = match self.state.lock().unwrap().clone() {
+        let st = match self.state.lock_or_recover().clone() {
             Some(s) => s,
             None => return,
         };
@@ -783,7 +781,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
     }
 
     fn handle_tool_call(&self, tool_name: &str, args: &Value) -> String {
-        let st = match self.state.lock().unwrap().clone() {
+        let st = match self.state.lock_or_recover().clone() {
             Some(s) => s,
             None => return json!({"error": "OpenViking not initialized"}).to_string(),
         };
@@ -991,7 +989,11 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
 
     fn shutdown(&self) {
         let writers = Arc::clone(&self.inflight_writers);
-        let session_ids = writers.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+        let session_ids = writers
+            .lock_or_recover()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
         for session_id in session_ids {
             let _ = drain_writers_for_session(
                 &writers,
@@ -999,7 +1001,7 @@ impl MemoryProviderPlugin for OpenVikingMemoryPlugin {
                 openviking_session_drain_timeout(),
             );
         }
-        *self.state.lock().unwrap() = None;
+        *self.state.lock_or_recover() = None;
     }
 
     fn get_config_schema(&self) -> Option<Value> {

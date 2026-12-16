@@ -1688,6 +1688,37 @@ mod tests {
         assert!(adapter.drain_outbound().await.is_empty());
     }
 
+    /// `gateway.multiplex_profiles` adds no `/p/<profile>/` prefix yet: with multiplexing off,
+    /// a validly signed request under `/p/`, `/p/default/` included, is an unknown path.
+    #[tokio::test]
+    async fn profile_prefix_paths_are_not_found_without_multiplexing() {
+        let config = config_with_route_secret("127.0.0.1", "route-fixture");
+        let (_dir, adapter) = make_adapter(config);
+        let (sender, mut received) = tokio::sync::mpsc::channel(1);
+        adapter.set_inbound_sender(sender).await;
+        let body = r#"{"chat_id":"fixture-chat","text":"hello"}"#;
+        for (idx, (path, secret)) in [
+            ("/p/default/webhook", "global-secret"),
+            ("/p/default/webhooks/open", "route-fixture"),
+            ("/p/default/webhook/open", "route-fixture"),
+            ("/p/work/webhooks/open", "route-fixture"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = signed_post_at(path, secret, TEST_NOW + idx as i64, body, "");
+            let reply = request_reply(&adapter, &request).await;
+            assert!(reply.starts_with("HTTP/1.1 404 "), "{path}: {reply}");
+        }
+        let poll = "GET /p/default/webhook/outbound HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        let reply = request_reply(&adapter, poll).await;
+        assert!(reply.starts_with("HTTP/1.1 404 "), "{reply}");
+        assert!(matches!(
+            received.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+    }
+
     #[tokio::test]
     async fn signed_simple_requests_forward_only_valid_payloads_within_the_body_limit() {
         let mut config = config_with_route_secret("127.0.0.1", "route-secret");

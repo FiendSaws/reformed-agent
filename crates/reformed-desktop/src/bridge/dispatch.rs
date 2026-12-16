@@ -1,5 +1,6 @@
 //! Off-paint JSON-RPC effect dispatcher and gateway notification translation for [`super::Bridge`].
 
+use hermes_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -76,12 +77,12 @@ impl BridgeState {
 impl Dispatcher {
     pub(super) fn dispatch(&self, effect: ChatEffect) {
         {
-            let guard = self.state.lock().unwrap();
+            let guard = self.state.lock_or_recover();
             if guard.shutting_down || effect.run() != guard.active_run {
                 return;
             }
         }
-        let Some(client) = self.client.lock().unwrap().clone() else {
+        let Some(client) = self.client.lock_or_recover().clone() else {
             return;
         };
         let handle = match effect {
@@ -115,7 +116,7 @@ impl Dispatcher {
             } => self.spawn_update_defaults(client, run, session_id, expected_revision, patch),
         };
 
-        let mut waiters = self.waiters.lock().unwrap();
+        let mut waiters = self.waiters.lock_or_recover();
         waiters.retain(|h| !h.is_finished());
         waiters.push(handle);
     }
@@ -128,7 +129,7 @@ impl Dispatcher {
         request_id: String,
     ) -> JoinHandle<()> {
         let dispatcher = self.clone();
-        let recovery_path = self.state.lock().unwrap().recovery_path.clone();
+        let recovery_path = self.state.lock_or_recover().recovery_path.clone();
         std::thread::Builder::new()
             .name("desktop-create".into())
             .spawn(move || {
@@ -148,7 +149,7 @@ impl Dispatcher {
                     Err(reason) => Err(reason.to_owned()),
                 };
                 let next = {
-                    let mut guard = dispatcher.state.lock().unwrap();
+                    let mut guard = dispatcher.state.lock_or_recover();
                     if guard.shutting_down
                         || guard.active_run != run
                         || !guard.chat.owns_open(run, &epoch, &request_id)
@@ -192,7 +193,7 @@ impl Dispatcher {
                     })
                     .map_err(|e| e.to_string());
                 let (follow_up, ready_session) = {
-                    let mut guard = dispatcher.state.lock().unwrap();
+                    let mut guard = dispatcher.state.lock_or_recover();
                     if guard.shutting_down || guard.active_run != run {
                         return;
                     }
@@ -250,7 +251,7 @@ impl Dispatcher {
                     Err(client::Error::Rpc { message, .. }) => Err(SubmitError::Rejected(message)),
                     Err(err) => Err(SubmitError::Transport(err.to_string())),
                 };
-                let mut guard = dispatcher.state.lock().unwrap();
+                let mut guard = dispatcher.state.lock_or_recover();
                 if guard.shutting_down || guard.active_run != run {
                     return;
                 }
@@ -285,7 +286,7 @@ impl Dispatcher {
                     .ok()
                     .map(|v| extract_model_options(&v))
                     .unwrap_or_default();
-                let mut guard = dispatcher.state.lock().unwrap();
+                let mut guard = dispatcher.state.lock_or_recover();
                 if guard.shutting_down || guard.active_run != run {
                     return;
                 }
@@ -336,7 +337,7 @@ impl Dispatcher {
                     .wait()
                     .map(|r| r.into_reply())
                     .map_err(|e| e.to_string());
-                let mut guard = dispatcher.state.lock().unwrap();
+                let mut guard = dispatcher.state.lock_or_recover();
                 if guard.shutting_down || guard.active_run != run {
                     return;
                 }

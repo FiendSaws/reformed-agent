@@ -92,7 +92,7 @@ mod tests {
         register_test_tool_in_toolset(tools, name, "test");
     }
 
-    fn build_minimal_test_app() -> App {
+    pub(super) fn build_minimal_test_app() -> App {
         build_minimal_test_app_with_state_root(hermes_home_dir())
     }
 

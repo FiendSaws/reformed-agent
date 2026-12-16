@@ -287,12 +287,18 @@ fn direct_provider_keys_are_stripped_by_default() {
             ("DEEPINFRA_API_KEY", "di-test"),
             ("FIREWORKS_API_KEY", "fw-test"),
             ("UPSTAGE_API_KEY", "up-test"),
+            ("COREWEAVE_API_KEY", "cw-test"),
+            ("TOGETHER_API_KEY", "tg-test"),
+            ("REKA_API_KEY", "rk-test"),
         ],
         false,
     );
     assert!(!env.contains_key("DEEPINFRA_API_KEY"));
     assert!(!env.contains_key("FIREWORKS_API_KEY"));
     assert!(!env.contains_key("UPSTAGE_API_KEY"));
+    assert!(!env.contains_key("COREWEAVE_API_KEY"));
+    assert!(!env.contains_key("TOGETHER_API_KEY"));
+    assert!(!env.contains_key("REKA_API_KEY"));
 }
 
 #[test]

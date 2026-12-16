@@ -51,6 +51,17 @@ pub fn explicit_home() -> Option<PathBuf> {
     HOME_VARS.into_iter().find_map(env_var_path)
 }
 
+/// Upstream's `PROFILE_ID_RE`, `^[a-z0-9][a-z0-9_-]{0,63}$`: a named profile's
+/// folder under `<root>/profiles/`, so one path component with no separator,
+/// dot or capital letter.
+pub fn is_profile_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
 /// The variables that select a home, in precedence order. The last one named
 /// this fork's home before the rename and is still honoured.
 const HOME_VARS: [&str; 3] = [

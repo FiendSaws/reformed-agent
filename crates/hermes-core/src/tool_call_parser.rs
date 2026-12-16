@@ -4,6 +4,7 @@ use std::sync::{LazyLock, Mutex};
 use regex::Regex;
 
 use crate::errors::AgentError;
+use crate::sync::MutexExt;
 use crate::types::{FunctionCall, ToolCall};
 
 // ---------------------------------------------------------------------------
@@ -33,7 +34,7 @@ pub struct HermesToolCallParser;
 static CALL_ID_COUNTER: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(0));
 
 fn next_call_id() -> String {
-    let mut guard = CALL_ID_COUNTER.lock().unwrap();
+    let mut guard = CALL_ID_COUNTER.lock_or_recover();
     *guard += 1;
     format!("call_{}", guard)
 }
@@ -392,13 +393,13 @@ static PARSER_REGISTRY: LazyLock<Mutex<HashMap<String, Box<dyn ToolCallParser>>>
 
 /// Register a custom parser by name.
 pub fn register_parser(name: impl Into<String>, parser: Box<dyn ToolCallParser>) {
-    let mut registry = PARSER_REGISTRY.lock().unwrap();
+    let mut registry = PARSER_REGISTRY.lock_or_recover();
     registry.insert(name.into(), parser);
 }
 
 /// Retrieve a parser by name from the global registry.
 pub fn get_parser(name: &str) -> Option<Box<dyn ToolCallParser>> {
-    let registry = PARSER_REGISTRY.lock().unwrap();
+    let registry = PARSER_REGISTRY.lock_or_recover();
     registry.get(name).map(|p| p.clone_box())
 }
 
@@ -814,5 +815,14 @@ Proceeding now.
         assert_eq!(args["count"], 42);
         assert_eq!(args["enabled"], true);
         assert_eq!(args["label"], "hello world");
+    }
+
+    #[test]
+    fn test_next_call_id_returns_unique_prefixed_ids() {
+        let first = next_call_id();
+        let second = next_call_id();
+        assert!(first.starts_with("call_"));
+        assert!(second.starts_with("call_"));
+        assert_ne!(first, second);
     }
 }

@@ -1869,6 +1869,34 @@ fn loader_windows_handle_and_dacl_error_paths() {
 }
 
 #[test]
+fn complex_route_keys_do_not_disable_overlays_or_credential_redaction() {
+    let mut config: GatewayConfig = serde_yaml::from_str(
+        "model: sample:retained\nllm_providers:\n  sample:\n    api_key: made-up-overlay-fixture-704\ngateway:\n  profile_routes:\n    - ? [broken, key]\n      : value\n",
+    )
+    .unwrap();
+    let routes = config.gateway.profile_routes.clone();
+    config = merge_configs(&GatewayConfig::default(), &config);
+    assert_eq!(config.model.as_deref(), Some("sample:retained"));
+    assert_eq!(config.gateway.profile_routes, routes);
+    let overlay = serde_json::json!({"max_turns": 17, "gateway": {"standalone": true}});
+    apply_managed_config_overlay(&mut config, &overlay, &Default::default()).unwrap();
+    assert_eq!(config.max_turns, 17);
+    assert!(config.gateway.standalone);
+    assert_eq!(config.gateway.profile_routes, routes);
+    register_config_secrets(config_as_json(&config));
+    assert_eq!(
+        hermes_core::secret_values::mask("key made-up-overlay-fixture-704"),
+        "key ***"
+    );
+    let replace = serde_json::json!({"gateway": {"profile_routes": []}});
+    apply_managed_config_overlay(&mut config, &replace, &Default::default()).unwrap();
+    assert_eq!(
+        config.gateway.profile_routes,
+        Some(serde_yaml::Value::Sequence(vec![]))
+    );
+}
+
+#[test]
 fn register_config_secrets_warns_on_serialization_error() {
     register_config_secrets(serde_json::from_str("{"));
 }

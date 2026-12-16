@@ -110,14 +110,9 @@ mod tests {
         });
         assert!(out.lock().unwrap().is_empty());
 
-        retain_hindsight_turns_with_client(
-            &cfg,
-            "s1",
-            "doc-1",
-            &["turn".into()],
-            "test",
-            |_| Err("client build failed".into()),
-        );
+        retain_hindsight_turns_with_client(&cfg, "s1", "doc-1", &["turn".into()], "test", |_| {
+            Err("client build failed".into())
+        });
     }
 
     #[test]
@@ -419,28 +414,11 @@ mod tests {
     #[test]
     fn test_sync_turn_buffers_until_retain_threshold_then_drains() {
         let plugin = HindsightPlugin::new();
+        // Buffer tests use a relative URL so the background worker cannot
+        // contact a service. The loopback test below checks the request.
         *plugin.config.lock().unwrap() = Some(HindsightConfig {
-            api_key: "test".into(),
-            api_url: DEFAULT_API_URL.into(),
-            bank_id: "hermes".into(),
-            bank_id_template: String::new(),
-            budget: "mid".into(),
-            mode: "cloud".into(),
-            memory_mode: "hybrid".into(),
-            prefetch_method: "recall".into(),
-            auto_retain: true,
-            auto_recall: true,
             retain_every_n_turns: 3,
-            retain_context: "conversation".into(),
-            recall_max_tokens: 4096,
-            recall_max_input_chars: 800,
-            recall_types: default_recall_types(),
-            recall_prompt_preamble: String::new(),
-            bank_mission: String::new(),
-            retain_async: true,
-            retain_tags: Vec::new(),
-            observation_scopes: None,
-            timeout_secs: DEFAULT_TIMEOUT_SECS,
+            ..retain_config(String::new())
         });
 
         plugin.sync_turn("u1", "a1", "session-1");
@@ -454,29 +432,7 @@ mod tests {
     #[test]
     fn test_session_switch_flushes_pending_turns_and_clears_prefetch() {
         let plugin = HindsightPlugin::new();
-        *plugin.config.lock().unwrap() = Some(HindsightConfig {
-            api_key: "test".into(),
-            api_url: DEFAULT_API_URL.into(),
-            bank_id: "hermes".into(),
-            bank_id_template: String::new(),
-            budget: "mid".into(),
-            mode: "cloud".into(),
-            memory_mode: "hybrid".into(),
-            prefetch_method: "recall".into(),
-            auto_retain: true,
-            auto_recall: true,
-            retain_every_n_turns: 10,
-            retain_context: "conversation".into(),
-            recall_max_tokens: 4096,
-            recall_max_input_chars: 800,
-            recall_types: default_recall_types(),
-            recall_prompt_preamble: String::new(),
-            bank_mission: String::new(),
-            retain_async: true,
-            retain_tags: Vec::new(),
-            observation_scopes: None,
-            timeout_secs: DEFAULT_TIMEOUT_SECS,
-        });
+        *plugin.config.lock().unwrap() = Some(retain_config(String::new()));
         *plugin.session_id.lock().unwrap() = "old-session".into();
         *plugin.document_id.lock().unwrap() = "old-doc".into();
         *plugin.prefetch_result.lock().unwrap() = "stale context".into();
@@ -528,5 +484,87 @@ mod tests {
             Some(empty.path().join("absent-legacy.json")),
         );
         assert_eq!(fallback.mode, "cloud");
+    }
+
+    fn retain_config(api_url: String) -> HindsightConfig {
+        HindsightConfig {
+            api_key: String::new(),
+            api_url,
+            bank_id: "hermes".into(),
+            bank_id_template: String::new(),
+            budget: "mid".into(),
+            mode: "cloud".into(),
+            memory_mode: "hybrid".into(),
+            prefetch_method: "recall".into(),
+            auto_retain: true,
+            auto_recall: true,
+            retain_every_n_turns: 10,
+            retain_context: "conversation".into(),
+            recall_max_tokens: 4096,
+            recall_max_input_chars: 800,
+            recall_types: default_recall_types(),
+            recall_prompt_preamble: String::new(),
+            bank_mission: String::new(),
+            retain_async: true,
+            retain_tags: Vec::new(),
+            observation_scopes: None,
+            timeout_secs: 5,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_next_retain_document_id_and_flush_pending_turns() {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let turn = hindsight_turn_payload("u", "a", "2026-06-08T00:00:00Z");
+        let post = Mock::given(method("POST"))
+            .and(path("/v1/default/banks/hermes/memories"))
+            .and(body_json(json!({
+                "items": [{"content": format!("[{turn}]"), "context": "conversation"}],
+                "document_id": "doc-x-batch-3",
+                "async": true
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let plugin = HindsightPlugin::new();
+        *plugin.config.lock().unwrap() = Some(retain_config(server.uri()));
+        *plugin.document_id.lock().unwrap() = "doc-x".into();
+        assert_eq!(plugin.next_retain_document_id(), "doc-x-batch-1");
+        assert_eq!(plugin.next_retain_document_id(), "doc-x-batch-2");
+        plugin.session_turns.lock().unwrap().push(turn);
+        plugin.flush_pending_turns("test");
+        assert!(plugin.session_turns.lock().unwrap().is_empty());
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            post.wait_until_satisfied(),
+        )
+        .await
+        .expect("no matching retain request");
+    }
+
+    #[test]
+    fn build_hindsight_client_enforces_configured_timeout() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let srv = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(1600));
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            }
+        });
+        let client = build_hindsight_client(1).expect("client");
+        let err = client
+            .get(format!("http://{addr}/slow"))
+            .send()
+            .expect_err("1s timeout must fire before delayed response");
+        assert!(err.is_timeout(), "expected timeout error, got {err}");
+        srv.join().expect("server thread");
     }
 }

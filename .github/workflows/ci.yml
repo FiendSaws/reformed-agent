@@ -12,12 +12,12 @@ on:
 permissions:
   contents: read
 
-# A pull request keeps only its newest run. Every push to main gets its own
-# group: one shared group lets a later merge cancel an earlier merge's pending
-# run, and the release workflow needs a passing push run for the tagged commit.
+# A pull request keeps only its newest run, and pushes to main cancel
+# superseded main runs whilst tag pushes never cancel; release tagging waits
+# for the final main push run to pass.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
   # Classifies changed paths so docs/YAML-only pull requests fast-pass without
@@ -111,6 +111,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
       HERMES_NO_BROWSER: "1"
       RUN_FULL: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.rust_changed == 'true' || needs.changes.outputs.ci_script_changed == 'true' }}
     steps:

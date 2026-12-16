@@ -2,6 +2,7 @@
 //!
 //! Requirement 16.5
 
+use hermes_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -34,20 +35,20 @@ impl Insights {
 
     /// Get a usage summary for a specific day.
     pub fn daily_summary(&self, date: Date) -> UsageSummary {
-        let tracker = self.usage_tracker.lock().unwrap();
+        let tracker = self.usage_tracker.lock_or_recover();
         tracker.get_usage_summary(date)
     }
 
     /// Get a usage summary for the week starting on `week_start` (Monday).
     pub fn weekly_summary(&self, week_start: Date) -> UsageSummary {
-        let tracker = self.usage_tracker.lock().unwrap();
+        let tracker = self.usage_tracker.lock_or_recover();
         let week_end = week_start + 6.days();
         tracker.get_usage_summary_range(week_start, week_end)
     }
 
     /// Get the top N models by total cost.
     pub fn top_models(&self, limit: usize) -> Vec<(String, ModelUsage)> {
-        let tracker = self.usage_tracker.lock().unwrap();
+        let tracker = self.usage_tracker.lock_or_recover();
 
         let mut model_totals: HashMap<String, ModelUsage> = HashMap::new();
         for record in &tracker.records {
@@ -70,7 +71,7 @@ impl Insights {
 
     /// Get daily cost trend over the last `days` days.
     pub fn cost_trend(&self, days: u32) -> Vec<(Date, f64)> {
-        let tracker = self.usage_tracker.lock().unwrap();
+        let tracker = self.usage_tracker.lock_or_recover();
         let today = hermes_core::time::utc_civil(Timestamp::now()).date();
 
         let mut trend = Vec::new();
@@ -84,7 +85,7 @@ impl Insights {
 
     /// Get daily total token trend over the last `days` days.
     pub fn token_trend(&self, days: u32) -> Vec<(Date, u64)> {
-        let tracker = self.usage_tracker.lock().unwrap();
+        let tracker = self.usage_tracker.lock_or_recover();
         let today = hermes_core::time::utc_civil(Timestamp::now()).date();
 
         let mut trend = Vec::new();
@@ -98,13 +99,13 @@ impl Insights {
 
     /// Record a usage event (delegates to the inner tracker).
     pub fn track(&self, model: &str, prompt_tokens: u64, completion_tokens: u64) {
-        let mut tracker = self.usage_tracker.lock().unwrap();
+        let mut tracker = self.usage_tracker.lock_or_recover();
         tracker.track(model, prompt_tokens, completion_tokens);
     }
 
     /// Get the total number of tracked records.
     pub fn record_count(&self) -> usize {
-        let tracker = self.usage_tracker.lock().unwrap();
+        let tracker = self.usage_tracker.lock_or_recover();
         tracker.record_count()
     }
 }

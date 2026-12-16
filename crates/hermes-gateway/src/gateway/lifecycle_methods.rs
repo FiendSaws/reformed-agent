@@ -20,6 +20,7 @@ impl Gateway {
             streaming_handler: RwLock::new(None),
             streaming_handler_with_context: RwLock::new(None),
             session_rewind_handler: RwLock::new(None),
+            session_stop_continuation_handler: RwLock::new(None),
             runtime_state: RwLock::new(HashMap::new()),
             default_model: Arc::new(RwLock::new(default_model)),
             model_writer: Arc::new(tokio::sync::Mutex::new(())),
@@ -200,6 +201,13 @@ impl Gateway {
     /// Install the host's durable rewind handler for gateway sessions.
     pub async fn set_session_rewind_handler(&self, handler: SessionRewindHandler) {
         *self.session_rewind_handler.write().await = Some(handler);
+    }
+
+    pub async fn set_session_stop_continuation_handler(
+        &self,
+        handler: SessionStopContinuationHandler,
+    ) {
+        *self.session_stop_continuation_handler.write().await = Some(handler);
     }
 
     /// Attach gateway hook registry for emitting lifecycle/progress events.

@@ -464,6 +464,18 @@ type ReplyRecordsState = (PathBuf, fn(u32) -> bool);
 /// The `Gateway` owns a collection of named `PlatformAdapter` instances,
 /// a `SessionManager`, a `DmManager`, and a `StreamManager`. It provides
 /// a unified interface to start/stop adapters and route messages.
+/// Outcome of cancelling persisted subagent continuations when `/stop` runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StopContinuationOutcome {
+    pub pending_locked_ids: Vec<String>,
+    pub had_error: bool,
+}
+
+/// Callback invoked by `/stop` to supersede persisted subagent continuations
+/// for the active gateway session IDs (`session_key` + logical `session_id`).
+pub type SessionStopContinuationHandler =
+    Arc<dyn Fn(&[String]) -> StopContinuationOutcome + Send + Sync>;
+
 pub struct Gateway {
     adapters: RwLock<HashMap<String, Arc<dyn PlatformAdapter>>>,
     session_manager: Arc<SessionManager>,
@@ -480,6 +492,7 @@ pub struct Gateway {
     /// Optional context-aware streaming message handler.
     streaming_handler_with_context: RwLock<Option<StreamingMessageHandlerWithContext>>,
     session_rewind_handler: RwLock<Option<SessionRewindHandler>>,
+    session_stop_continuation_handler: RwLock<Option<SessionStopContinuationHandler>>,
     /// Runtime command state for each session.
     runtime_state: RwLock<HashMap<String, SessionRuntimeState>>,
     /// Process-wide gateway default model updated by persistent `/model` switches.

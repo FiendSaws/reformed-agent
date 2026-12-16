@@ -176,6 +176,8 @@ fn env_truthy(key: &str) -> bool {
 }
 
 // These commands run before the one-shot branch, so -z does not turn them into queries.
+// `gateway migrate` also skips the start-up that loads `.env` and writes under the home: its
+// plan is read-only.
 fn runs_before_oneshot(command: &CliCommand) -> bool {
     matches!(
         command,
@@ -187,7 +189,7 @@ fn runs_before_oneshot(command: &CliCommand) -> bool {
             | CliCommand::SloRollback(_)
             | CliCommand::SessionEval(_)
             | CliCommand::Policy(_)
-    )
+    ) || matches!(command, CliCommand::Gateway(args) if args.action.as_deref() == Some("migrate"))
 }
 
 fn oneshot_should_use_app_runtime(query: &str) -> bool {

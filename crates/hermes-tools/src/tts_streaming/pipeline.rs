@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::StreamExt;
+use hermes_core::sync::MutexExt;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use hermes_core::ToolError;
@@ -98,14 +99,14 @@ struct CancelCoordinator {
 impl CancelCoordinator {
     fn mark_cancelled(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        self.stats.lock().unwrap().aborted = true;
+        self.stats.lock_or_recover().aborted = true;
         self.discard_queued();
         self.notify.notify_waiters();
     }
 
     fn discard_queued(&self) {
-        self.sanitizer.lock().unwrap().clear();
-        self.buffer.lock().unwrap().clear_pending();
+        self.sanitizer.lock_or_recover().clear();
+        self.buffer.lock_or_recover().clear_pending();
     }
 
     async fn wait_for_active_audio_exit(&self) {
@@ -220,17 +221,17 @@ impl VecSentenceSink {
         Self::default()
     }
     pub fn take(&self) -> Vec<String> {
-        std::mem::take(&mut self.inner.lock().unwrap())
+        std::mem::take(&mut self.inner.lock_or_recover())
     }
     pub fn snapshot(&self) -> Vec<String> {
-        self.inner.lock().unwrap().clone()
+        self.inner.lock_or_recover().clone()
     }
 }
 
 #[async_trait]
 impl SentenceSink for VecSentenceSink {
     async fn on_sentence(&self, sentence: &str) -> Result<(), ToolError> {
-        self.inner.lock().unwrap().push(sentence.to_string());
+        self.inner.lock_or_recover().push(sentence.to_string());
         Ok(())
     }
 }
@@ -313,11 +314,11 @@ impl TtsStreamingPipeline {
         }
         match delta {
             TextDelta::Chunk(s) => {
-                let visible = self.coord.sanitizer.lock().unwrap().push(&s);
+                let visible = self.coord.sanitizer.lock_or_recover().push(&s);
                 if visible.is_empty() {
                     return Ok(());
                 }
-                let sentences = self.coord.buffer.lock().unwrap().push(&visible);
+                let sentences = self.coord.buffer.lock_or_recover().push(&visible);
                 for sentence in sentences {
                     self.emit(&sentence).await?;
                 }
@@ -337,7 +338,7 @@ impl TtsStreamingPipeline {
         if self.coord.stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let flushed = self.coord.buffer.lock().unwrap().force_flush();
+        let flushed = self.coord.buffer.lock_or_recover().force_flush();
         if let Some(sentence) = flushed {
             self.emit(&sentence).await?;
         }
@@ -348,21 +349,21 @@ impl TtsStreamingPipeline {
     /// buffered text, then notify sinks.
     pub async fn finish(&self) -> Result<PipelineOutcome, ToolError> {
         self.drain_end().await?;
-        let stats = self.coord.stats.lock().unwrap().clone();
+        let stats = self.coord.stats.lock_or_recover().clone();
         self.sentence_sink.on_finish(&stats).await?;
         Ok(PipelineOutcome { stats })
     }
 
     async fn drain_end(&self) -> Result<(), ToolError> {
         if self.coord.stop.load(Ordering::SeqCst) {
-            self.coord.stats.lock().unwrap().aborted = true;
+            self.coord.stats.lock_or_recover().aborted = true;
             self.coord.discard_queued();
             self.coord.coordinate_and_flush().await?;
             return Ok(());
         }
-        let tail = self.coord.sanitizer.lock().unwrap().flush();
+        let tail = self.coord.sanitizer.lock_or_recover().flush();
         let sentences = {
-            let mut buf = self.coord.buffer.lock().unwrap();
+            let mut buf = self.coord.buffer.lock_or_recover();
             let mut out = buf.push(&tail);
             if let Some(leftover) = buf.finish() {
                 out.push(leftover);
@@ -377,11 +378,11 @@ impl TtsStreamingPipeline {
 
     async fn emit(&self, sentence: &str) -> Result<(), ToolError> {
         if self.coord.stop.load(Ordering::SeqCst) {
-            self.coord.stats.lock().unwrap().aborted = true;
+            self.coord.stats.lock_or_recover().aborted = true;
             self.coord.discard_queued();
             return Ok(());
         }
-        self.coord.stats.lock().unwrap().sentences_emitted += 1;
+        self.coord.stats.lock_or_recover().sentences_emitted += 1;
         self.sentence_sink.on_sentence(sentence).await?;
         if let (Some(backend), Some(pcm_sink)) = (
             self.streaming_backend.as_ref(),
@@ -394,7 +395,7 @@ impl TtsStreamingPipeline {
     }
 
     async fn abort_audio(&self, guard: ActiveAudioGuard) -> Result<(), ToolError> {
-        self.coord.stats.lock().unwrap().aborted = true;
+        self.coord.stats.lock_or_recover().aborted = true;
         self.coord.discard_queued();
         drop(guard);
         self.coord.flush_cancel_once().await
@@ -435,7 +436,7 @@ impl TtsStreamingPipeline {
                 return self.abort_audio(guard).await;
             };
             chunk_res?;
-            let mut stats = self.coord.stats.lock().unwrap();
+            let mut stats = self.coord.stats.lock_or_recover();
             stats.pcm_chunks_forwarded += 1;
             stats.pcm_bytes_forwarded += len;
         }

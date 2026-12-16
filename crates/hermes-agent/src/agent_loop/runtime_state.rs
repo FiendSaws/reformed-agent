@@ -2,6 +2,8 @@
 // TurnMetrics
 // ---------------------------------------------------------------------------
 
+use hermes_core::sync::MutexExt;
+
 /// Timing and usage metrics for a single agent turn.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TurnMetrics {
@@ -501,7 +503,7 @@ impl ReplayRecorder {
         let canonical_payload =
             serde_json::to_string(&redacted).unwrap_or_else(|_| "{}".to_string());
         let (seq, prev_hash, event_hash, trace_id) = {
-            let mut guard = state.lock().unwrap();
+            let mut guard = state.lock_or_recover();
             guard.seq = guard.seq.saturating_add(1);
             let seq = guard.seq;
             let prev_hash = guard.prev_hash.clone();

@@ -197,6 +197,11 @@ pub struct GatewayConfig {
     #[serde(default, skip_serializing_if = "PromptCachingConfig::is_default")]
     pub prompt_caching: PromptCachingConfig,
 
+    /// One gateway serving several profiles (`gateway.multiplex_profiles`,
+    /// `gateway.standalone`, `gateway.profile_routes`).
+    #[serde(default, skip_serializing_if = "GatewayHostingConfig::is_default")]
+    pub gateway: GatewayHostingConfig,
+
     /// Override for the hermes home directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_dir: Option<String>,
@@ -245,6 +250,7 @@ impl Default for GatewayConfig {
             agent: AgentLoopBehaviorConfig::default(),
             prompt: PromptConfig::default(),
             prompt_caching: PromptCachingConfig::default(),
+            gateway: GatewayHostingConfig::default(),
             home_dir: None,
         }
     }
@@ -855,6 +861,7 @@ pub fn default_platform_toolsets() -> HashMap<String, Vec<String>> {
 
 include!("config/agent_loop_behavior.rs");
 include!("config/prompt_caching.rs");
+include!("config/gateway_hosting.rs");
 // ---------------------------------------------------------------------------
 // LlmProviderConfig
 // ---------------------------------------------------------------------------

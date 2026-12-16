@@ -664,6 +664,7 @@ fn test_approval_observers_fire_on_gateway_resolution() {
     assert!(result.user_approved);
     assert!(unregister_approval_observer(observer_id));
     unregister_gateway_notify(session);
+    assert!(!GATEWAY_NOTIFY_CBS.lock().unwrap().contains_key(session));
     let events = events.lock().unwrap().clone();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].kind, ApprovalHookKind::PreApprovalRequest);

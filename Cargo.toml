@@ -116,6 +116,9 @@ tungstenite = { path = "third_party/rustsec-patches/tungstenite-0.29.0" }
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }
 
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 opt-level = "s"
 lto = true

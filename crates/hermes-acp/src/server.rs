@@ -561,9 +561,9 @@ mod tests {
 
         async fn next(&mut self) -> serde_json::Value {
             let line =
-                tokio::time::timeout(std::time::Duration::from_secs(10), self.lines.next_line())
+                tokio::time::timeout(std::time::Duration::from_secs(3), self.lines.next_line())
                     .await
-                    .expect("server wrote nothing for 10 s")
+                    .expect("server wrote nothing for 3 s")
                     .unwrap()
                     .expect("server closed its output");
             serde_json::from_str(&line).unwrap()
