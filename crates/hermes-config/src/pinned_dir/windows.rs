@@ -157,11 +157,11 @@ fn nt_open_relative(
 }
 
 fn filetime_to_system_time(ticks: i64) -> Option<SystemTime> {
-    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
-    let ticks = u64::try_from(ticks).ok()?.checked_sub(EPOCH_DIFF_100NS)?;
+    let filetime_epoch = UNIX_EPOCH.checked_sub(Duration::from_secs(11_644_473_600))?;
+    let ticks = u64::try_from(ticks).ok()?;
     let secs = ticks / 10_000_000;
     let nanos = ((ticks % 10_000_000) * 100) as u32;
-    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+    filetime_epoch.checked_add(Duration::new(secs, nanos))
 }
 
 fn read_bytes(bytes: &[u8], at: usize, len: usize) -> io::Result<&[u8]> {

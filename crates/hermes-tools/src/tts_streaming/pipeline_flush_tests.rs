@@ -1,13 +1,21 @@
 use super::*;
 
+#[derive(Default)]
 struct DelayedFlush {
     calls: AtomicUsize,
     release: Notify,
+    cancel_on_chunk: Mutex<Option<TtsCancelHandle>>,
 }
 
 #[async_trait]
 impl PcmSink for DelayedFlush {
     async fn on_chunk(&self, _: &str, _: Bytes) -> Result<(), ToolError> {
+        self.cancel_on_chunk
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .cancel();
         Ok(())
     }
 
@@ -20,10 +28,7 @@ impl PcmSink for DelayedFlush {
 
 #[tokio::test(start_paused = true)]
 async fn dropped_waiter_preserves_the_flush_and_its_error() {
-    let pcm = Arc::new(DelayedFlush {
-        calls: AtomicUsize::new(0),
-        release: Notify::new(),
-    });
+    let pcm = Arc::new(DelayedFlush::default());
     let pipeline = TtsStreamingPipeline::builder()
         .with_sentence_sink(Arc::new(VecSentenceSink::new()))
         .with_pcm_sink(pcm.clone())
@@ -44,7 +49,41 @@ async fn dropped_waiter_preserves_the_flush_and_its_error() {
         pipeline.finish().await,
         Err(ToolError::Timeout(_))
     ));
+    // Let the scheduled background waiter observe the same error.
+    tokio::task::yield_now().await;
     assert_eq!(pcm.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn sentence_end_error_stops_the_batch_and_leaves_the_queue_retryable() {
+    struct FailedEnd;
+    #[async_trait]
+    impl PcmSink for FailedEnd {
+        async fn on_chunk(&self, _: &str, _: Bytes) -> Result<(), ToolError> {
+            Ok(())
+        }
+        async fn on_sentence_end(&self, _: &str) -> Result<(), ToolError> {
+            Err(ToolError::Timeout("end".into()))
+        }
+    }
+
+    let sink = Arc::new(VecSentenceSink::new());
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink.clone())
+        .with_pcm_sink(Arc::new(FailedEnd))
+        .with_streaming_backend(Arc::new(FakeStreamingBackend::with_chunks(vec![
+            vec![],
+            vec![],
+        ])))
+        .build()
+        .unwrap();
+    let first = "This sentence fails at the end. ";
+    let second = "This second sentence should be retryable. ";
+    for text in [format!("{first}{second}"), second.to_owned()] {
+        assert!(matches!(pipeline.feed(TextDelta::chunk(text)).await,
+            Err(ToolError::Timeout(message)) if message == "end"));
+    }
+    assert_eq!(sink.snapshot(), [first, second]);
 }
 
 #[test]
@@ -69,6 +108,114 @@ fn plain_thread_cancel_flushes_an_idle_sink_without_finish_or_runtime() {
                 .expect("plain thread cancel must drive playback cleanup");
         });
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hard_cancelled_feeds_wait_for_the_same_flush_error() {
+    for audio in [true, false] {
+        let pcm = Arc::new(DelayedFlush::default());
+        let sink = Arc::new(CancellingSentenceSink::new());
+        let mut builder = TtsStreamingPipeline::builder()
+            .with_sentence_sink(sink.clone())
+            .with_pcm_sink(pcm.clone());
+        if audio {
+            builder =
+                builder.with_streaming_backend(Arc::new(FakeStreamingBackend::with_chunks(vec![
+                    vec![Bytes::from_static(b"chunk")],
+                ])));
+        }
+        let pipeline = builder.build().unwrap();
+        if audio {
+            *pcm.cancel_on_chunk.lock().unwrap() = Some(pipeline.cancel_handle());
+        } else {
+            assert!(sink.cancel.set(pipeline.cancel_handle()).is_ok());
+        }
+        let feed = pipeline.feed(TextDelta::chunk("Cancel inside the callback. "));
+        let stopped = pipeline.feed(TextDelta::chunk("Already stopped. "));
+        tokio::pin!(feed, stopped);
+        assert!(futures::poll!(&mut feed).is_pending());
+        assert!(futures::poll!(&mut stopped).is_pending());
+        pcm.release.notify_one();
+        for result in [feed.await, stopped.await] {
+            assert!(matches!(result, Err(ToolError::Timeout(_))));
+        }
+        assert_eq!(pcm.calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cooperative_stop_during_chunk_read_discards_the_returned_audio() {
+    struct StopOnRead(Arc<AtomicBool>);
+    #[async_trait]
+    impl StreamingTtsBackend for StopOnRead {
+        async fn stream_sentence(
+            &self,
+            _: &str,
+            _: &ElevenLabsStreamConfig,
+        ) -> Result<PcmChunkStream, ToolError> {
+            let stop = self.0.clone();
+            Ok(Box::pin(futures::stream::once(async move {
+                stop.store(true, Ordering::SeqCst);
+                Ok(Bytes::from_static(b"stale"))
+            })))
+        }
+    }
+
+    let sink = Arc::new(TrackingPcmSink::new(Arc::new(Notify::new()), false));
+    let mut pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(Arc::new(VecSentenceSink::new()))
+        .with_pcm_sink(sink.clone())
+        .build()
+        .unwrap();
+    pipeline.streaming_backend = Some(Arc::new(StopOnRead(pipeline.stop_handle())));
+    pipeline
+        .feed(TextDelta::chunk("Stop as this chunk arrives. "))
+        .await
+        .unwrap();
+    assert!(sink.chunks.lock().unwrap().is_empty());
+    assert_eq!(sink.sentence_end_calls.load(Ordering::SeqCst), 1);
+    assert!(pipeline.finish().await.unwrap().stats.aborted);
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_cancel_discards_input_waiting_for_the_previous_flush() {
+    let sink = Arc::new(VecSentenceSink::new());
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink.clone())
+        .build()
+        .unwrap();
+    let playback = pipeline.coord.pending.lock().unwrap().playback.clone();
+    let guard = ActiveAudioGuard::enter(&playback);
+    pipeline.cancel();
+    pipeline.stop_handle().store(false, Ordering::SeqCst);
+    let stale = pipeline.feed(TextDelta::chunk("Discard this waiting sentence. "));
+    tokio::pin!(stale);
+    assert!(futures::poll!(&mut stale).is_pending());
+    pipeline.cancel();
+    pipeline.stop_handle().store(false, Ordering::SeqCst);
+    drop(guard);
+    let fresh = "This sentence survives the second cancellation. ";
+    pipeline.feed(TextDelta::chunk(fresh)).await.unwrap();
+    stale.await.unwrap();
+    assert_eq!(sink.snapshot(), [fresh]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_forwarded_sentences_survive_cancellation_in_dedup_history() {
+    let sink = Arc::new(CancellingSentenceSink::new());
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink.clone())
+        .build()
+        .unwrap();
+    assert!(sink.cancel.set(pipeline.cancel_handle()).is_ok());
+    let first = "First sentence spoken now. ";
+    let second = "Second queued sentence right here. ";
+    let both = format!("{first}{second}");
+    pipeline.feed(TextDelta::chunk(&both)).await.unwrap();
+    assert_eq!(*sink.seen.lock().unwrap(), [first]);
+    pipeline.stop_handle().store(false, Ordering::SeqCst);
+    pipeline.feed(TextDelta::chunk(both)).await.unwrap();
+    assert_eq!(*sink.seen.lock().unwrap(), [first, second]);
 }
 
 #[tokio::test(start_paused = true)]

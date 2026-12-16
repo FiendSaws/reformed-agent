@@ -75,4 +75,10 @@ async fn backup_storage_and_status_report_usage_without_printing_secrets() {
     assert!(json["total_bytes"].as_u64().unwrap() >= 64);
     assert_eq!(json["buckets"].as_array().unwrap().len(), 7);
     assert!(!text.contains(marker) && !json_raw.contains(marker));
+    let cli = crate::commands::handle_cli_storage(true);
+    let cli_json: serde_json::Value = serde_json::from_str(&cli).unwrap();
+    assert_eq!(cli_json["home"], json["home"]);
+    assert_eq!(cli_json["total_bytes"], json["total_bytes"]);
+    assert!(crate::commands::handle_cli_storage(false).contains("Local storage usage"));
+    assert!(!cli.contains(marker));
 }

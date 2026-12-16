@@ -97,10 +97,12 @@ struct Pending {
     sanitizer: IncrementalThinkStripper,
     buffer: SentenceBuffer,
     playback: Arc<Playback>,
+    cancellations: u64,
 }
 
 impl Pending {
     fn discard(&mut self) {
+        self.cancellations = self.cancellations.wrapping_add(1);
         self.sanitizer.clear();
         self.buffer.clear_pending();
     }
@@ -212,26 +214,32 @@ impl TtsCancelHandle {
     }
 
     fn schedule_flush(playback: Arc<Playback>) {
-        let flush = async move {
-            if let Err(err) = playback.coordinate_and_flush().await {
-                tracing::warn!(%err, "could not flush cancelled TTS");
+        fn report<T>(result: Result<T, impl std::fmt::Display>, context: &str) {
+            if let Err(err) = result {
+                tracing::warn!(%err, "{context}");
             }
+        }
+
+        let flush = async move {
+            report(
+                playback.coordinate_and_flush().await,
+                "could not flush cancelled TTS",
+            );
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(flush);
         } else {
             // A UI thread can interrupt an idle pipeline without a Tokio context.
-            if let Err(err) = std::thread::Builder::new().spawn(move || {
-                match tokio::runtime::Builder::new_current_thread()
+            let thread = std::thread::Builder::new().spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime.block_on(flush),
-                    Err(err) => tracing::warn!(%err, "could not start TTS flush runtime"),
-                }
-            }) {
-                tracing::warn!(%err, "could not schedule TTS flush");
-            }
+                    .build();
+                report(
+                    runtime.map(|rt| rt.block_on(flush)),
+                    "could not start TTS flush runtime",
+                );
+            });
+            report(thread, "could not schedule TTS flush");
         }
     }
 
@@ -356,7 +364,7 @@ impl TtsStreamingPipeline {
             TextDelta::Chunk(s) => {
                 self.process(|pending| {
                     let visible = pending.sanitizer.push(&s);
-                    pending.buffer.push(&visible)
+                    pending.buffer.push_candidates(&visible)
                 })
                 .await
             }
@@ -366,7 +374,7 @@ impl TtsStreamingPipeline {
 
     /// Emit pending text when it reaches the configured length threshold.
     pub async fn poll_force_flush(&self) -> Result<(), ToolError> {
-        self.process(|pending| pending.buffer.force_flush().into_iter().collect())
+        self.process(|pending| pending.buffer.force_candidate().into_iter().collect())
             .await
     }
 
@@ -374,33 +382,51 @@ impl TtsStreamingPipeline {
         &self,
         collect: impl FnOnce(&mut Pending) -> Vec<String>,
     ) -> Result<(), ToolError> {
-        let (playback, sentences) = loop {
-            let previous = {
+        let (playback, sentences) = 'ready: {
+            let (previous, cancellations) = {
                 let mut pending = self.coord.pending.lock_or_recover();
                 if self.is_cancelled() {
-                    return Ok(());
+                    break 'ready (pending.playback.clone(), Vec::new());
                 }
                 if pending.playback.flush.get().is_none() {
-                    break (pending.playback.clone(), collect(&mut pending));
+                    break 'ready (pending.playback.clone(), collect(&mut pending));
                 }
-                pending.playback.clone()
+                (pending.playback.clone(), pending.cancellations)
             };
             // A resumed feed must not be flushed by the preceding interruption.
             let result = previous.coordinate_and_flush().await;
             let mut pending = self.coord.pending.lock_or_recover();
-            if Arc::ptr_eq(&previous, &pending.playback) && !self.is_cancelled() {
+            // A second cancel also discards input waiting outside the buffer,
+            // even when the caller has already cleared the stop flag again.
+            if pending.cancellations != cancellations || self.is_cancelled() {
+                return result;
+            }
+            if Arc::ptr_eq(&previous, &pending.playback) {
                 pending.playback = Arc::default();
             }
             result?;
+            (pending.playback.clone(), collect(&mut pending))
         };
+        let mut result = Ok(());
         for sentence in sentences {
-            if playback.flush.get().is_some() || self.is_cancelled() {
-                self.coord.stats.lock_or_recover().aborted = true;
+            {
+                let mut pending = self.coord.pending.lock_or_recover();
+                if playback.flush.get().is_some() || self.is_cancelled() {
+                    self.coord.stats.lock_or_recover().aborted = true;
+                    break;
+                }
+                if !pending.buffer.admit(&sentence) {
+                    continue;
+                }
+            }
+            result = self.emit(&playback, &sentence).await;
+            if result.is_err() {
                 break;
             }
-            self.emit(&playback, &sentence).await?;
         }
-        Ok(())
+        // A callback may have cancelled and returned in the same poll. The
+        // audio guard must be gone before we wait for the shared flush.
+        result.and(playback.coordinate_and_flush().await)
     }
 
     /// End-of-stream: drain any pending sanitizer state and remaining
@@ -420,8 +446,8 @@ impl TtsStreamingPipeline {
         }
         self.process(|pending| {
             let tail = pending.sanitizer.flush();
-            let mut sentences = pending.buffer.push(&tail);
-            sentences.extend(pending.buffer.finish());
+            let mut sentences = pending.buffer.push_candidates(&tail);
+            sentences.extend(pending.buffer.take_tail());
             sentences
         })
         .await
@@ -434,21 +460,16 @@ impl TtsStreamingPipeline {
             self.streaming_backend.as_ref(),
             self.coord.pcm_sink.as_ref(),
         ) {
-            let result = {
-                let _guard = ActiveAudioGuard::enter(playback);
-                playback
-                    .race_cancel(self.forward_audio(
-                        backend.clone(),
-                        pcm_sink.clone(),
-                        sentence,
-                        playback,
-                    ))
-                    .await
-            };
-            return match result {
-                Some(result) => result,
-                None => playback.coordinate_and_flush().await,
-            };
+            let _guard = ActiveAudioGuard::enter(playback);
+            return playback
+                .race_cancel(self.forward_audio(
+                    backend.clone(),
+                    pcm_sink.clone(),
+                    sentence,
+                    playback,
+                ))
+                .await
+                .unwrap_or(Ok(()));
         }
         Ok(())
     }
@@ -560,6 +581,7 @@ impl TtsStreamingPipelineBuilder {
                 sanitizer: IncrementalThinkStripper::new(),
                 buffer: SentenceBuffer::new(self.buffer_config),
                 playback: Arc::default(),
+                cancellations: 0,
             }),
             stats: Mutex::new(PipelineStats::default()),
             pcm_sink: self.pcm_sink,

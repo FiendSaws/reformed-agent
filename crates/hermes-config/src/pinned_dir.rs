@@ -74,7 +74,7 @@ impl PinnedDir {
     /// Pin each component of the configured home. A no-follow open of the
     /// complete path would still follow a symlink or junction in its ancestors.
     pub fn open_existing_checked(path: &std::path::Path) -> PinnedDirOpen {
-        use std::path::{Component, Path};
+        use std::path::Path;
 
         if path.as_os_str().is_empty() {
             return PinnedDirOpen::Missing;
@@ -85,12 +85,21 @@ impl PinnedDir {
             .last()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
+        Self::open_from_anchor(anchor, path.components())
+    }
+
+    fn open_from_anchor(
+        anchor: &std::path::Path,
+        components: std::path::Components<'_>,
+    ) -> PinnedDirOpen {
+        use std::path::Component;
+
         let mut dir = match Self::open_existing(anchor) {
             Ok(Some(dir)) => dir,
             Ok(None) => return PinnedDirOpen::Missing,
             Err(err) => return PinnedDirOpen::Other(err),
         };
-        for component in path.components() {
+        for component in components {
             match component {
                 Component::Prefix(_) | Component::RootDir | Component::CurDir => continue,
                 Component::Normal(name) => match dir.open_child_dir_checked(name) {
@@ -161,6 +170,18 @@ mod tests {
     #[test]
     fn checked_open_handles_relative_and_invalid_roots() {
         use std::path::Path;
+        let tmp = tempfile::tempdir().unwrap();
+        let anchor = tmp.path().join("anchor");
+        let components = Path::new("child").components();
+        assert!(matches!(
+            PinnedDir::open_from_anchor(&anchor, components.clone()),
+            PinnedDirOpen::Missing
+        ));
+        std::fs::write(&anchor, b"file").unwrap();
+        assert!(matches!(
+            PinnedDir::open_from_anchor(&anchor, components),
+            PinnedDirOpen::Other(_)
+        ));
         assert!(matches!(
             PinnedDir::open_existing_checked(Path::new("")),
             PinnedDirOpen::Missing
@@ -182,6 +203,13 @@ mod tests {
         ));
         let file_path = tmp.path().join("file.txt");
         std::fs::write(&file_path, b"hi").unwrap();
+        let modified = SystemTime::UNIX_EPOCH - std::time::Duration::from_millis(1500);
+        std::fs::File::options()
+            .write(true)
+            .open(&file_path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
         assert!(matches!(
             PinnedDir::open_existing_checked(&file_path),
             PinnedDirOpen::Other(_)
@@ -209,7 +237,7 @@ mod tests {
             ));
             let stats = root.list_entries_with_stats().unwrap();
             assert!(stats.iter().any(|e| {
-                e.name == "file.txt" && e.len == 2 && !e.is_link && e.modified.is_some()
+                e.name == "file.txt" && e.len == 2 && !e.is_link && e.modified == Some(modified)
             }));
         }
         assert!(opened);

@@ -11,6 +11,9 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const READ_DIR_FLAGS: libc::c_int =
+    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+
 pub struct PinnedDir {
     dir: File,
 }
@@ -76,9 +79,14 @@ fn openat_file(parent: RawFd, name: &str, flags: libc::c_int) -> io::Result<Opti
 }
 
 fn unix_mtime(st: &libc::stat) -> Option<SystemTime> {
-    let secs = u64::try_from(st.st_mtime).ok()?;
-    let nanos = u32::try_from(st.st_mtime_nsec).unwrap_or(0);
-    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+    let secs = Duration::from_secs(st.st_mtime.unsigned_abs());
+    let whole = if st.st_mtime < 0 {
+        UNIX_EPOCH.checked_sub(secs)?
+    } else {
+        UNIX_EPOCH.checked_add(secs)?
+    };
+    // stat stores a non-negative fraction even for times before the epoch.
+    whole.checked_add(Duration::from_nanos(st.st_mtime_nsec.try_into().ok()?))
 }
 
 fn stat_entry(parent: RawFd, name: &CStr) -> io::Result<PinnedEntryStat> {
@@ -149,10 +157,9 @@ pub(super) fn finish_readdir<T>(entries: Vec<T>, err_code: i32) -> io::Result<Ve
 
 fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
     // Independent open file descriptions keep concurrent readdir offsets separate.
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: `parent` is a valid directory fd and `c"."` is NUL-terminated.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let dup_fd = unsafe { libc::openat(parent, c".".as_ptr(), flags) };
+    let dup_fd = unsafe { libc::openat(parent, c".".as_ptr(), READ_DIR_FLAGS) };
     let dup_fd = (dup_fd >= 0)
         .then_some(dup_fd)
         .ok_or_else(io::Error::last_os_error)?;
@@ -190,8 +197,7 @@ impl PinnedDir {
     }
 
     fn open_child_dir_os(&self, name: &OsStr) -> io::Result<Option<Self>> {
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        let Some(dir) = openat_file_os(self.dir.as_raw_fd(), name, flags)? else {
+        let Some(dir) = openat_file_os(self.dir.as_raw_fd(), name, READ_DIR_FLAGS)? else {
             return Ok(None);
         };
         Ok(Some(Self { dir }))
@@ -277,6 +283,13 @@ impl PinnedDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_component_cannot_be_classified_as_a_link() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = PinnedDir::open_existing(root.path()).unwrap().unwrap();
+        assert!(!dir.child_is_symlink(OsStr::new("bad\0name")));
+    }
 
     #[test]
     fn disappearing_file_preserves_siblings_but_other_stat_errors_propagate() {

@@ -257,8 +257,13 @@ async fn stopping_mid_sentence_keeps_text_and_counts_only_forwarded_audio() {
         .unwrap();
     pcm.stop_after_chunk.set(pipeline.stop_handle()).unwrap();
 
-    let text = "Keep this sentence in the transcript";
-    pipeline.feed(TextDelta::chunk(text)).await.unwrap();
+    let text = "Keep this sentence in the transcript. ";
+    pipeline
+        .feed(TextDelta::chunk(format!(
+            "{text}Discard this queued sentence. "
+        )))
+        .await
+        .unwrap();
     let outcome = pipeline.finish().await.unwrap();
 
     assert_eq!(sink.take(), [text]);
@@ -371,6 +376,7 @@ async fn covers_default_pcm_sink_empty_tts_abort_and_stream_config() {
     pipeline.stop_handle().store(true, Ordering::SeqCst);
     let outcome = pipeline.finish().await.unwrap();
     assert!(outcome.stats.aborted);
+    pipeline.cancel_and_flush().await.unwrap();
 }
 
 #[tokio::test]

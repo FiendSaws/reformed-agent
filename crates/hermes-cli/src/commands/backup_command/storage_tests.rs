@@ -19,6 +19,7 @@ async fn missing_home_reports_zero_usage_in_text_and_json() {
     assert!(text.contains("0 B across 0 file(s)"));
     assert!(text.contains("Expired temp uploads (>86400s): 0 B (0 file(s))"));
     assert!(!text.contains("Skipped "));
+    assert!(!text.contains("Partial totals"));
 
     let raw = handle(missing, &["--json"]).await;
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -92,6 +93,26 @@ fn categorizes_all_seven_buckets_including_sqlite_cache_and_pastes() {
     assert_eq!(json["total_files"], 12);
     assert_eq!(classify_top_level("hermes-backup-notes.txt"), 6);
     assert_eq!(classify_top_level("archive.tar.gz"), 6);
+}
+
+#[test]
+fn pre_epoch_uploads_retain_fractional_times_for_expiry() {
+    let home = tempdir().unwrap();
+    let uploads = home.path().join("uploads");
+    fs::create_dir(&uploads).unwrap();
+    let cutoff = SystemTime::UNIX_EPOCH - Duration::from_millis(172_800_500);
+    for (name, time) in [
+        ("old", cutoff - Duration::from_millis(250)),
+        ("equal", cutoff),
+    ] {
+        fs::File::create(uploads.join(name))
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+    let report = collect_storage_usage_at(home.path(), cutoff + Duration::from_secs(3600), 3600);
+    assert_eq!(report.total_files, 2);
+    assert_eq!(report.expired_temp_uploads.files, 1);
 }
 
 #[test]
@@ -223,6 +244,20 @@ fn walk_pinned_entry_handles_missing_child_and_depth_cap() {
     assert_eq!((totals.files, totals.bytes, totals.links), (1, 99, 0));
 
     assert_eq!(totals.skipped_directories, 3);
+    let other = PinnedEntryStat {
+        kind: PinnedEntryKind::Other,
+        ..nested_entry
+    };
+    walk_pinned_entry(&root, &other, Path::new(&other.name), 0, None, &mut totals);
+    assert_eq!(
+        (
+            totals.files,
+            totals.bytes,
+            totals.links,
+            totals.skipped_directories
+        ),
+        (1, 99, 0, 3)
+    );
     let json: serde_json::Value = serde_json::from_str(&render_for_home(dir.path(), true)).unwrap();
     assert_eq!(json["total_bytes"], 176);
     assert_eq!(json["total_files"], 2);
@@ -237,6 +272,19 @@ fn reports_incomplete_scan_instead_of_silent_zero() {
     let report = collect_storage_usage(&file);
     assert_eq!(report.skipped_directories, 1);
     assert!(format_report(&report).contains("Partial totals. Directories skipped: 1."));
+}
+
+#[test]
+fn a_top_level_file_named_uploads_is_not_an_expiring_upload() {
+    let home = tempdir().unwrap();
+    fs::write(home.path().join("uploads"), b"data").unwrap();
+    let report = collect_storage_usage_at(
+        home.path(),
+        SystemTime::now() + Duration::from_secs(7200),
+        3600,
+    );
+    assert_eq!(report.total_files, 1);
+    assert_eq!(report.expired_temp_uploads.files, 0);
 }
 
 #[test]
@@ -286,6 +334,28 @@ fn format_report_sanitizes_control_characters_and_shows_skipped_links() {
     assert!(!text.contains('\x1b'));
     assert!(text.contains("home?[31m"));
     assert!(text.contains("Skipped 2 symbolic link(s)."));
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_directory_is_counted_without_losing_sibling_totals() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempdir().unwrap();
+    let dir = PinnedDir::open_existing(home.path()).unwrap().unwrap();
+    let permissions = fs::metadata(home.path()).unwrap().permissions();
+    fs::set_permissions(home.path(), fs::Permissions::from_mode(0o000)).unwrap();
+    let mut totals = WalkTotals {
+        files: 1,
+        bytes: 7,
+        ..Default::default()
+    };
+    let can_read = dir.list_entries_with_stats().is_ok();
+    walk_directory(&dir, Path::new(""), 0, None, &mut totals);
+    fs::set_permissions(home.path(), permissions).unwrap();
+    // Privileged test runners may still list a mode-000 directory.
+    assert_eq!(totals.skipped_directories, usize::from(!can_read));
+    assert_eq!((totals.files, totals.bytes), (1, 7));
 }
 
 #[cfg(unix)]
