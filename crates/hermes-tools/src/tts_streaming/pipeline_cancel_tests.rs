@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicUsize;
 use super::*;
 use crate::tts_streaming::elevenlabs_stream::tests::FakeStreamingBackend;
 
-async fn within_500ms<T>(fut: impl Future<Output = T>, msg: &str) -> T {
+pub(super) async fn within_500ms<T>(fut: impl Future<Output = T>, msg: &str) -> T {
     tokio::time::timeout(std::time::Duration::from_millis(500), fut)
         .await
         .expect(msg)
@@ -428,10 +428,10 @@ async fn cancel_during_on_sentence_skips_backend_open_and_notifies_pcm_sink() {
         .unwrap();
     sentence_sink.cancel.set(pipeline.cancel_handle()).ok();
 
-    pipeline
-        .feed(TextDelta::chunk(
-            "Cancel immediately during sentence display. Second sentence never seen. ",
-        ))
+    let feed = pipeline.feed(TextDelta::chunk(
+        "Cancel immediately during sentence display. Second sentence never seen. ",
+    ));
+    within_500ms(feed, "sentence cancellation must release the audio guard")
         .await
         .unwrap();
     let outcome = within_500ms(pipeline.finish(), "cancelled finish")

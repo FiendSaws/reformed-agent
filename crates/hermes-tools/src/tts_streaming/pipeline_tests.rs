@@ -333,7 +333,7 @@ async fn force_flush_emits_stalled_buffer() {
     assert!(got[0].contains("trickle of text"));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn covers_default_pcm_sink_empty_tts_abort_and_stream_config() {
     struct MinimalPcmSink;
     #[async_trait]
@@ -376,7 +376,9 @@ async fn covers_default_pcm_sink_empty_tts_abort_and_stream_config() {
     pipeline.stop_handle().store(true, Ordering::SeqCst);
     let outcome = pipeline.finish().await.unwrap();
     assert!(outcome.stats.aborted);
-    pipeline.cancel_and_flush().await.unwrap();
+    super::cancel_tests::within_500ms(pipeline.cancel_and_flush(), "flush after abort")
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

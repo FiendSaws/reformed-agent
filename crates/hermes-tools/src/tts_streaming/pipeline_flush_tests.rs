@@ -151,7 +151,12 @@ async fn hard_cancelled_feeds_wait_for_the_same_flush_error() {
         assert!(futures::poll!(&mut feed).is_pending());
         assert!(futures::poll!(&mut stopped).is_pending());
         pcm.release.notify_one();
-        for result in [feed.await, stopped.await] {
+        let results = within_500ms(
+            async { [feed.await, stopped.await] },
+            "both feeds must receive the shared flush result",
+        )
+        .await;
+        for result in results {
             assert!(matches!(result, Err(ToolError::Timeout(_))));
         }
         assert_eq!(pcm.calls.load(Ordering::SeqCst), 1);
@@ -210,8 +215,15 @@ async fn repeated_cancel_discards_input_waiting_for_the_previous_flush() {
     pipeline.stop_handle().store(false, Ordering::SeqCst);
     drop(guard);
     let fresh = "This sentence survives the second cancellation. ";
-    pipeline.feed(TextDelta::chunk(fresh)).await.unwrap();
-    stale.await.unwrap();
+    within_500ms(
+        pipeline.feed(TextDelta::chunk(fresh)),
+        "resume after guard release",
+    )
+    .await
+    .unwrap();
+    within_500ms(stale, "discard interrupted input")
+        .await
+        .unwrap();
     assert_eq!(sink.snapshot(), [fresh]);
 }
 
