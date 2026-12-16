@@ -240,7 +240,7 @@ pub struct PinnedDir {
 
 impl PinnedDir {
     pub fn open_existing(path: &Path) -> io::Result<Option<Self>> {
-        match Self::open_existing_checked(path) {
+        match Self::open_path(path) {
             PinnedDirOpen::Opened(dir) => Ok(Some(dir)),
             PinnedDirOpen::Missing => Ok(None),
             PinnedDirOpen::Link => Err(io::Error::new(
@@ -251,7 +251,7 @@ impl PinnedDir {
         }
     }
 
-    pub fn open_existing_checked(path: &Path) -> PinnedDirOpen {
+    fn open_path(path: &Path) -> PinnedDirOpen {
         match OpenOptions::new()
             .access_mode(DIR_ACCESS)
             .share_mode(SHARE_ALL)

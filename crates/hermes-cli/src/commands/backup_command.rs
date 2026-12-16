@@ -110,7 +110,7 @@ struct Manifest {
     failed: Vec<String>,
 }
 
-pub(super) fn handle_backup_command(
+pub(super) async fn handle_backup_command(
     app: &mut App,
     args: &[&str],
 ) -> Result<CommandResult, AgentError> {
@@ -121,7 +121,7 @@ pub(super) fn handle_backup_command(
     let rest = args.get(1..).unwrap_or_default();
     let text = match sub.as_str() {
         "snapshot" => snapshot(&hermes_config::hermes_home(), rest),
-        "storage" | "status" => storage::handle(&hermes_config::hermes_home(), rest),
+        "storage" | "status" => storage::handle(hermes_config::hermes_home(), rest).await,
         "export" | "import" => profile_argv(&sub, rest).map_or_else(|| USAGE.into(), run_profile),
         _ => USAGE.into(),
     };

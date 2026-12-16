@@ -57,7 +57,7 @@ async fn backup_command_snapshots_and_restores_state_without_printing_secrets() 
 #[tokio::test]
 async fn backup_storage_and_status_report_usage_without_printing_secrets() {
     let _guard = test_env_lock::lock_async().await;
-    let tmp = tempdir().expect("tempdir");
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let home = tmp.path();
     let _home_guard = TempHomeGuard::new(home);
     let mut app = build_test_app_with_stream(home).await;

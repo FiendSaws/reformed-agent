@@ -2,18 +2,25 @@ use std::ffi::OsString;
 use std::fs;
 
 use super::*;
+#[cfg(not(target_os = "macos"))]
 use tempfile::tempdir;
 
-#[test]
-fn missing_home_reports_zero_usage_in_text_and_json() {
+// macOS exposes its temporary directory through the /var symlink.
+#[cfg(target_os = "macos")]
+fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
+}
+
+#[tokio::test]
+async fn missing_home_reports_zero_usage_in_text_and_json() {
     let dir = tempdir().unwrap();
     let missing = dir.path().join("does-not-exist");
-    let text = handle(&missing, &[]);
+    let text = handle(missing.clone(), &[]).await;
     assert!(text.contains("0 B across 0 file(s)"));
     assert!(text.contains("Expired temp uploads (>86400s): 0 B (0 file(s))"));
     assert!(!text.contains("Skipped "));
 
-    let raw = handle(&missing, &["--json"]);
+    let raw = handle(missing, &["--json"]).await;
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(parsed["total_bytes"], 0);
     assert_eq!(parsed["total_files"], 0);
@@ -124,15 +131,13 @@ fn detects_expired_temp_uploads_without_double_counting_totals() {
     assert_eq!(
         report.expired_temp_uploads,
         ExpiredUploadsSummary {
-            bytes: 320,
-            files: 2,
+            bytes: 256,
+            files: 1,
             ttl_seconds: 3600,
         }
     );
     let text = format_report(&report);
-    assert!(text.contains("Expired temp uploads (>3600s): 320 B (2 file(s))"));
-    assert!(is_temp_upload_entry("uploads"));
-    assert!(!is_temp_upload_entry("sessions"));
+    assert!(text.contains("Expired temp uploads (>3600s): 256 B (1 file(s))"));
     let mut exact_totals = WalkTotals::default();
     let cutoff = now - Duration::from_secs(3600);
     record_file(10, Some(cutoff), Some(cutoff), &mut exact_totals);
@@ -143,11 +148,14 @@ fn detects_expired_temp_uploads_without_double_counting_totals() {
     );
 }
 
-#[test]
-fn invalid_arguments_return_usage() {
+#[tokio::test]
+async fn invalid_arguments_return_usage() {
     let home = tempdir().unwrap();
-    assert_eq!(handle(home.path(), &["--bad"]), USAGE);
-    assert_eq!(handle(home.path(), &["--json", "extra"]), USAGE);
+    assert_eq!(handle(home.path().into(), &["--bad"]).await, USAGE);
+    assert_eq!(
+        handle(home.path().into(), &["--json", "extra"]).await,
+        USAGE
+    );
 }
 
 #[test]
@@ -179,7 +187,14 @@ fn walk_pinned_entry_handles_missing_child_and_depth_cap() {
         len: 0,
         modified: None,
     };
-    walk_pinned_entry(&root, &missing_entry, 0, None, &mut totals);
+    walk_pinned_entry(
+        &root,
+        &missing_entry,
+        Path::new(&missing_entry.name),
+        0,
+        None,
+        &mut totals,
+    );
     let nested_entry = PinnedEntryStat {
         name: OsString::from("nested"),
         kind: PinnedEntryKind::Directory,
@@ -187,14 +202,69 @@ fn walk_pinned_entry_handles_missing_child_and_depth_cap() {
         len: 0,
         modified: None,
     };
-    walk_pinned_entry(&root, &nested_entry, MAX_WALK_DEPTH, None, &mut totals);
+    walk_pinned_entry(
+        &root,
+        &nested_entry,
+        Path::new(&nested_entry.name),
+        MAX_WALK_DEPTH,
+        None,
+        &mut totals,
+    );
     assert_eq!((totals.files, totals.bytes, totals.links), (0, 0, 0));
 
-    walk_pinned_entry(&root, &nested_entry, MAX_WALK_DEPTH - 1, None, &mut totals);
+    walk_pinned_entry(
+        &root,
+        &nested_entry,
+        Path::new(&nested_entry.name),
+        MAX_WALK_DEPTH - 1,
+        None,
+        &mut totals,
+    );
     assert_eq!((totals.files, totals.bytes, totals.links), (1, 99, 0));
 
-    let cli_json = super::super::handle_cli_storage(true);
-    assert!(cli_json.contains("\"total_bytes\""));
+    assert_eq!(totals.skipped_directories, 3);
+    let json: serde_json::Value = serde_json::from_str(&render_for_home(dir.path(), true)).unwrap();
+    assert_eq!(json["total_bytes"], 176);
+    assert_eq!(json["total_files"], 2);
+    assert_eq!(json["skipped_directories"], 0);
+}
+
+#[test]
+fn reports_incomplete_scan_instead_of_silent_zero() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("not-a-directory");
+    fs::write(&file, b"test").unwrap();
+    let report = collect_storage_usage(&file);
+    assert_eq!(report.skipped_directories, 1);
+    assert!(format_report(&report).contains("Partial totals. Directories skipped: 1."));
+}
+
+#[test]
+fn session_history_and_kanban_uploads_are_not_expiring_temporary_files() {
+    let home = tempdir().unwrap();
+    for path in [
+        "trajectories/history",
+        "alpha/kanban/attachments/board/task/file",
+        "alpha/kanban/state",
+        "pastes/saved",
+        "media/saved",
+        "attachments/saved",
+        "voice/saved",
+    ] {
+        let file = home.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"data").unwrap();
+    }
+    let report = collect_storage_usage_at(
+        home.path(),
+        SystemTime::now() + Duration::from_secs(7200),
+        3600,
+    );
+    assert_eq!(report.total_bytes, 28);
+    assert_eq!(report.buckets[0].files, 1);
+    assert_eq!(report.buckets[2].files, 5);
+    assert_eq!(report.buckets[6].files, 1);
+    assert_eq!(report.expired_temp_uploads.files, 0);
 }
 
 #[test]
@@ -204,6 +274,7 @@ fn format_report_sanitizes_control_characters_and_shows_skipped_links() {
         total_bytes: 0,
         total_files: 0,
         skipped_links: 2,
+        skipped_directories: 0,
         expired_temp_uploads: ExpiredUploadsSummary {
             bytes: 0,
             files: 0,
@@ -215,6 +286,29 @@ fn format_report_sanitizes_control_characters_and_shows_skipped_links() {
     assert!(!text.contains('\x1b'));
     assert!(text.contains("home?[31m"));
     assert!(text.contains("Skipped 2 symbolic link(s)."));
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_home_rejects_linked_ancestors_and_counts_literal_backslashes() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("real/home");
+    let nested = home.join(r"folder\name");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("payload"), b"abc").unwrap();
+    let report = collect_storage_usage(&home);
+    assert_eq!(
+        (
+            report.total_bytes,
+            report.total_files,
+            report.skipped_directories
+        ),
+        (3, 1, 0)
+    );
+    let alias = temp.path().join("alias");
+    std::os::unix::fs::symlink(temp.path().join("real"), &alias).unwrap();
+    let report = collect_storage_usage(&alias.join("home"));
+    assert_eq!((report.total_bytes, report.skipped_links), (0, 1));
 }
 
 #[cfg(unix)]
@@ -262,7 +356,7 @@ fn unix_root_child_and_replaced_directory_symlinks_are_rejected_and_counted() {
     fs::remove_dir(home.join("sub")).unwrap();
     std::os::unix::fs::symlink(&outside, home.join("sub")).unwrap();
     let mut totals = WalkTotals::default();
-    walk_pinned_entry(&pinned, &sub_entry, 0, None, &mut totals);
+    walk_pinned_entry(&pinned, &sub_entry, Path::new("sub"), 0, None, &mut totals);
     assert_eq!((totals.bytes, totals.files, totals.links), (0, 0, 1));
 }
 
@@ -321,7 +415,7 @@ fn windows_root_child_and_replaced_directory_junctions_are_rejected_and_counted(
     fs::remove_dir(home.join("sub")).unwrap();
     make_junction(tmp.path(), r"home\sub", "outside");
     let mut totals = WalkTotals::default();
-    walk_pinned_entry(&pinned, &sub_entry, 0, None, &mut totals);
+    walk_pinned_entry(&pinned, &sub_entry, Path::new("sub"), 0, None, &mut totals);
     assert_eq!((totals.bytes, totals.files, totals.links), (0, 0, 1));
     drop(pinned);
 

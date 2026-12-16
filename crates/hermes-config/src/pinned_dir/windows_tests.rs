@@ -35,6 +35,11 @@ fn windows_pinned_dir_rejects_reparse_points_and_os_errors() {
         PinnedDirOpen::Link
     ));
 
+    std::fs::create_dir(outside.join("home")).unwrap();
+    assert!(matches!(
+        PinnedDir::open_existing_checked(&junction.join("home")),
+        PinnedDirOpen::Link
+    ));
     let root = PinnedDir::open_existing(&base).unwrap().unwrap();
     assert!(root.open_child_dir("junc").is_err());
     assert!(matches!(

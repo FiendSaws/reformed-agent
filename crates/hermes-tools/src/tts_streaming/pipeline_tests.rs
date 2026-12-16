@@ -185,6 +185,30 @@ async fn pcm_sink_receives_chunks_per_sentence() {
 }
 
 #[tokio::test]
+async fn cooperative_pause_preserves_hidden_text_state_until_resume() {
+    let sink = Arc::new(VecSentenceSink::new());
+    let pipeline = TtsStreamingPipeline::builder()
+        .with_sentence_sink(sink.clone())
+        .build()
+        .unwrap();
+    pipeline
+        .feed(TextDelta::chunk("Visible <think>hidden"))
+        .await
+        .unwrap();
+    let stop = pipeline.stop_handle();
+    stop.store(true, Ordering::SeqCst);
+    pipeline.poll_force_flush().await.unwrap();
+    pipeline.feed(TextDelta::chunk("ignored")).await.unwrap();
+    stop.store(false, Ordering::SeqCst);
+    pipeline
+        .feed(TextDelta::chunk("still hidden</think>ending. "))
+        .await
+        .unwrap();
+    pipeline.finish().await.unwrap();
+    assert_eq!(sink.snapshot(), ["Visible ending."]);
+}
+
+#[tokio::test]
 async fn stop_before_feed_discards_text_and_audio() {
     let sink = Arc::new(VecSentenceSink::new());
     let pcm = Arc::new(RecordingPcmSink::default());
@@ -243,7 +267,7 @@ async fn stopping_mid_sentence_keeps_text_and_counts_only_forwarded_audio() {
         *pcm.chunks.lock().unwrap(),
         [(text.to_string(), Bytes::from_static(b"first"))]
     );
-    assert!(pcm.sentence_ends.lock().unwrap().is_empty());
+    assert_eq!(*pcm.sentence_ends.lock().unwrap(), [text]);
     assert_eq!(outcome.stats.sentences_emitted, 1);
     assert_eq!(outcome.stats.pcm_chunks_forwarded, 1);
     assert_eq!(outcome.stats.pcm_bytes_forwarded, 5);
@@ -332,7 +356,12 @@ async fn covers_default_pcm_sink_empty_tts_abort_and_stream_config() {
         .await
         .unwrap();
     pipeline
-        .forward_audio(backend, Arc::new(MinimalPcmSink), "---")
+        .forward_audio(
+            backend,
+            Arc::new(MinimalPcmSink),
+            "---",
+            &Playback::default(),
+        )
         .await
         .unwrap();
     pipeline

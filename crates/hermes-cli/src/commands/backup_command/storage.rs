@@ -41,6 +41,7 @@ pub(crate) struct StorageUsageReport {
     pub(crate) total_bytes: u64,
     pub(crate) total_files: usize,
     pub(crate) skipped_links: usize,
+    pub(crate) skipped_directories: usize,
     pub(crate) expired_temp_uploads: ExpiredUploadsSummary,
     pub(crate) buckets: Vec<StorageBucket>,
 }
@@ -50,18 +51,21 @@ struct WalkTotals {
     bytes: u64,
     files: usize,
     links: usize,
+    skipped_directories: usize,
+    buckets: [(u64, usize); CATEGORIES.len()],
     expired_bytes: u64,
     expired_files: usize,
 }
 
-pub(super) fn handle(home: &Path, args: &[&str]) -> String {
+pub(super) async fn handle(home: std::path::PathBuf, args: &[&str]) -> String {
     let json = match args {
         [] => false,
         ["--json"] => true,
         _ => return USAGE.into(),
     };
-    let report = collect_storage_usage(home);
-    render_report(&report, json)
+    tokio::task::spawn_blocking(move || render_for_home(&home, json))
+        .await
+        .unwrap_or_else(|err| format!("Storage scan stopped: {err}"))
 }
 
 pub(super) fn render_for_home(home: &Path, json: bool) -> String {
@@ -86,62 +90,44 @@ pub(crate) fn collect_storage_usage_at(
     now: SystemTime,
     temp_upload_ttl_secs: u64,
 ) -> StorageUsageReport {
-    let mut buckets: Vec<StorageBucket> = CATEGORIES
-        .iter()
-        .map(|&category| StorageBucket {
-            category,
-            bytes: 0,
-            files: 0,
-        })
-        .collect();
-    let mut skipped_links = 0usize;
-    let mut expired_bytes = 0u64;
-    let mut expired_files = 0usize;
+    let mut totals = WalkTotals::default();
     let cutoff = now.checked_sub(Duration::from_secs(temp_upload_ttl_secs));
-
     match PinnedDir::open_existing_checked(home) {
-        PinnedDirOpen::Opened(root) => {
-            for entry in root.list_entries_with_stats().unwrap_or_default() {
-                let name = entry.name.to_string_lossy();
-                let idx = classify_top_level(&name);
-                let entry_cutoff = is_temp_upload_entry(&name).then_some(cutoff).flatten();
-                let mut totals = WalkTotals::default();
-                walk_pinned_entry(&root, &entry, 0, entry_cutoff, &mut totals);
-                buckets[idx].bytes = buckets[idx].bytes.saturating_add(totals.bytes);
-                buckets[idx].files = buckets[idx].files.saturating_add(totals.files);
-                skipped_links = skipped_links.saturating_add(totals.links);
-                expired_bytes = expired_bytes.saturating_add(totals.expired_bytes);
-                expired_files = expired_files.saturating_add(totals.expired_files);
-            }
-        }
-        PinnedDirOpen::Link => skipped_links = 1,
-        PinnedDirOpen::Missing | PinnedDirOpen::Other(_) => {}
+        PinnedDirOpen::Opened(root) => walk_directory(&root, Path::new(""), 0, cutoff, &mut totals),
+        PinnedDirOpen::Link => totals.links = 1,
+        PinnedDirOpen::Missing => {}
+        PinnedDirOpen::Other(_) => totals.skipped_directories = 1,
     }
-
-    let total_bytes = buckets
-        .iter()
-        .fold(0u64, |acc, b| acc.saturating_add(b.bytes));
-    let total_files = buckets
-        .iter()
-        .fold(0usize, |acc, b| acc.saturating_add(b.files));
-
     StorageUsageReport {
         home: home.display().to_string(),
-        total_bytes,
-        total_files,
-        skipped_links,
+        total_bytes: totals.bytes,
+        total_files: totals.files,
+        skipped_links: totals.links,
+        skipped_directories: totals.skipped_directories,
         expired_temp_uploads: ExpiredUploadsSummary {
-            bytes: expired_bytes,
-            files: expired_files,
+            bytes: totals.expired_bytes,
+            files: totals.expired_files,
             ttl_seconds: temp_upload_ttl_secs,
         },
-        buckets,
+        buckets: CATEGORIES
+            .into_iter()
+            .zip(totals.buckets)
+            .map(|(category, (bytes, files))| StorageBucket {
+                category,
+                bytes,
+                files,
+            })
+            .collect(),
     }
 }
 
 fn classify_top_level(name: &str) -> usize {
     let lower = name.to_ascii_lowercase();
-    if matches!(lower.as_str(), "sessions" | "session_archives") || is_sqlite_file(&lower) {
+    if matches!(
+        lower.as_str(),
+        "sessions" | "session_archives" | "trajectories"
+    ) || is_sqlite_file(&lower)
+    {
         0
     } else if matches!(lower.as_str(), "state-snapshots" | "backups")
         || (lower.starts_with("hermes-backup-") && lower.ends_with(".tar.gz"))
@@ -187,11 +173,28 @@ fn is_sqlite_file(lower: &str) -> bool {
     .any(|suffix| lower.ends_with(suffix))
 }
 
-fn is_temp_upload_entry(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "uploads" | "attachments" | "media" | "voice" | "pastes" | "tmp"
-    )
+fn walk_directory(
+    dir: &PinnedDir,
+    relative: &Path,
+    depth: usize,
+    cutoff: Option<SystemTime>,
+    totals: &mut WalkTotals,
+) {
+    let Ok(entries) = dir.list_entries_with_stats() else {
+        totals.skipped_directories += 1;
+        return;
+    };
+    for entry in entries {
+        // The relative path is for classification only. Open through the pinned handle.
+        walk_pinned_entry(
+            dir,
+            &entry,
+            &relative.join(&entry.name),
+            depth,
+            cutoff,
+            totals,
+        );
+    }
 }
 
 fn record_file(
@@ -213,6 +216,7 @@ fn record_file(
 fn walk_pinned_entry(
     parent: &PinnedDir,
     entry: &PinnedEntryStat,
+    relative: &Path,
     depth: usize,
     expiry_cutoff: Option<SystemTime>,
     totals: &mut WalkTotals,
@@ -222,20 +226,33 @@ fn walk_pinned_entry(
         return;
     }
     if entry.kind == PinnedEntryKind::RegularFile {
-        record_file(entry.len, entry.modified, expiry_cutoff, totals);
+        let top = relative.iter().next().unwrap_or_default().to_string_lossy();
+        let category = if relative.starts_with("alpha/kanban/attachments") {
+            2
+        } else {
+            classify_top_level(&top)
+        };
+        let (bytes, files) = &mut totals.buckets[category];
+        *bytes = bytes.saturating_add(entry.len);
+        *files += 1;
+        // This is an age threshold for files in uploads, not a deletion policy.
+        let cutoff = expiry_cutoff.filter(|_| depth > 0 && top.eq_ignore_ascii_case("uploads"));
+        record_file(entry.len, entry.modified, cutoff, totals);
         return;
     }
-    if entry.kind != PinnedEntryKind::Directory || depth >= MAX_WALK_DEPTH {
+    if entry.kind != PinnedEntryKind::Directory {
+        return;
+    }
+    if depth >= MAX_WALK_DEPTH {
+        totals.skipped_directories += 1;
         return;
     }
     match parent.open_child_dir_checked(&entry.name) {
         PinnedDirOpen::Opened(child) => {
-            for child_entry in child.list_entries_with_stats().unwrap_or_default() {
-                walk_pinned_entry(&child, &child_entry, depth + 1, expiry_cutoff, totals);
-            }
+            walk_directory(&child, relative, depth + 1, expiry_cutoff, totals)
         }
         PinnedDirOpen::Link => totals.links = totals.links.saturating_add(1),
-        PinnedDirOpen::Missing | PinnedDirOpen::Other(_) => {}
+        PinnedDirOpen::Missing | PinnedDirOpen::Other(_) => totals.skipped_directories += 1,
     }
 }
 
@@ -264,6 +281,12 @@ fn format_report(report: &StorageUsageReport) -> String {
         out.push_str(&format!(
             "\nSkipped {} symbolic link(s).",
             report.skipped_links
+        ));
+    }
+    if report.skipped_directories > 0 {
+        out.push_str(&format!(
+            "\nPartial totals. Directories skipped: {}.",
+            report.skipped_directories
         ));
     }
     out

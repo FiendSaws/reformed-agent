@@ -255,7 +255,7 @@ async fn dispatch_slash_command(
         "/branch" => handle_branch_command(app, args),
         "/timetravel" => handle_timetravel_command(app, args),
         "/snapshot" => handle_snapshot_command(app, args),
-        "/backup" => backup_command::handle_backup_command(app, args),
+        "/backup" => backup_command::handle_backup_command(app, args).await,
         "/rollback" => handle_rollback_command(app, args),
         "/diff" => diff_command::handle_diff_command(app, args).await,
         "/queue" => handle_queue_command(app, args),

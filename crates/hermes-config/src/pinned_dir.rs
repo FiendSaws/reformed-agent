@@ -47,7 +47,8 @@ fn validate_single_os_name(name: &OsStr) -> io::Result<()> {
     let invalid = bytes.is_empty()
         || bytes == b"."
         || bytes == b".."
-        || bytes.iter().any(|&b| matches!(b, b'/' | b'\\' | 0));
+        || bytes.iter().any(|&b| matches!(b, b'/' | 0))
+        || (cfg!(windows) && bytes.contains(&b'\\'));
     if invalid {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
@@ -68,6 +69,45 @@ mod windows;
 use windows as imp;
 
 pub use imp::PinnedDir;
+
+impl PinnedDir {
+    /// Pin each component of the configured home. A no-follow open of the
+    /// complete path would still follow a symlink or junction in its ancestors.
+    pub fn open_existing_checked(path: &std::path::Path) -> PinnedDirOpen {
+        use std::path::{Component, Path};
+
+        if path.as_os_str().is_empty() {
+            return PinnedDirOpen::Missing;
+        }
+        // Keep the drive or UNC root on Windows. Relative paths start at the cwd.
+        let anchor = path
+            .ancestors()
+            .last()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut dir = match Self::open_existing(anchor) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return PinnedDirOpen::Missing,
+            Err(err) => return PinnedDirOpen::Other(err),
+        };
+        for component in path.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir | Component::CurDir => continue,
+                Component::Normal(name) => match dir.open_child_dir_checked(name) {
+                    PinnedDirOpen::Opened(child) => dir = child,
+                    failed => return failed,
+                },
+                Component::ParentDir => {
+                    return PinnedDirOpen::Other(io::Error::new(
+                        ErrorKind::InvalidInput,
+                        "expected a home path without parent components",
+                    ))
+                }
+            }
+        }
+        PinnedDirOpen::Opened(dir)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -119,8 +159,23 @@ mod tests {
     }
 
     #[test]
+    fn checked_open_handles_relative_and_invalid_roots() {
+        use std::path::Path;
+        assert!(matches!(
+            PinnedDir::open_existing_checked(Path::new("")),
+            PinnedDirOpen::Missing
+        ));
+        assert!(matches!(
+            PinnedDir::open_existing_checked(Path::new(".")),
+            PinnedDirOpen::Opened(_)
+        ));
+        assert!(matches!(PinnedDir::open_existing_checked(Path::new("..")),
+            PinnedDirOpen::Other(err) if err.kind() == ErrorKind::InvalidInput));
+    }
+
+    #[test]
     fn pinned_dir_checked_open_and_stats_cover_all_outcomes() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         assert!(matches!(
             PinnedDir::open_existing_checked(&tmp.path().join("missing")),
             PinnedDirOpen::Missing
@@ -162,7 +217,11 @@ mod tests {
 
     #[test]
     fn validate_single_os_name_rejects_empty_dots_separators_and_nul() {
-        for bad in ["", ".", "..", "a/b", "a\\b", "bad\0name"] {
+        assert_eq!(
+            validate_single_os_name(OsStr::new("a\\b")).is_err(),
+            cfg!(windows)
+        );
+        for bad in ["", ".", "..", "a/b", "bad\0name"] {
             let err = validate_single_os_name(OsStr::new(bad)).expect_err(bad);
             assert_eq!(err.kind(), ErrorKind::InvalidInput);
         }
@@ -174,12 +233,17 @@ mod tests {
     fn pinned_dir_unix_rejects_symlinks_and_covers_fdopendir_and_readdir_errors() {
         use std::os::unix::io::IntoRawFd;
 
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let outside = tmp.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
         let link = tmp.path().join("link");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
 
+        let child = PinnedDir::open_existing(&outside).unwrap().unwrap();
+        for invalid in [link.as_os_str(), OsStr::new("../link")] {
+            assert!(matches!(child.open_child_dir_checked(invalid),
+                PinnedDirOpen::Other(err) if err.kind() == ErrorKind::InvalidInput));
+        }
         assert!(PinnedDir::open_existing(&link).is_err());
         assert!(matches!(
             PinnedDir::open_existing_checked(&link),

@@ -118,7 +118,7 @@ impl SentenceSink for CancellingSentenceSink {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_between_sentences_flushes_pcm_sink_once_without_calling_finish() {
     let sink = Arc::new(VecSentenceSink::new());
     let pcm = Arc::new(TrackingPcmSink::new(Arc::new(Notify::new()), false));
@@ -166,7 +166,7 @@ async fn cancel_between_sentences_flushes_pcm_sink_once_without_calling_finish()
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_in_text_only_pipeline_discards_queued_text() {
     let sink = Arc::new(VecSentenceSink::new());
     let pipeline = TtsStreamingPipeline::builder()
@@ -181,8 +181,18 @@ async fn cancel_in_text_only_pipeline_discards_queued_text() {
     within_500ms(pipeline.cancel_and_flush(), "text-only cancel_and_flush")
         .await
         .unwrap();
-    assert!(pipeline.coord.sanitizer.lock().unwrap().flush().is_empty());
-    assert_eq!(pipeline.coord.buffer.lock().unwrap().pending_len(), 0);
+    assert!(pipeline
+        .coord
+        .pending
+        .lock()
+        .unwrap()
+        .sanitizer
+        .flush()
+        .is_empty());
+    assert_eq!(
+        pipeline.coord.pending.lock().unwrap().buffer.pending_len(),
+        0
+    );
     let outcome = within_500ms(pipeline.finish(), "text-only finish")
         .await
         .unwrap();
@@ -191,7 +201,7 @@ async fn cancel_in_text_only_pipeline_discards_queued_text() {
     assert!(sink.snapshot().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_handle_interrupts_active_audio_and_drops_queued_sentences() {
     let sentence_sink = Arc::new(VecSentenceSink::new());
     let first_chunk_seen = Arc::new(Notify::new());
@@ -248,7 +258,7 @@ async fn cancel_handle_interrupts_active_audio_and_drops_queued_sentences() {
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_handle_interrupts_pending_backend_open() {
     let sentence_sink = Arc::new(VecSentenceSink::new());
     let pcm_sink = Arc::new(TrackingPcmSink::new(Arc::new(Notify::new()), false));
@@ -300,7 +310,7 @@ async fn cancel_handle_interrupts_pending_backend_open() {
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_handle_interrupts_blocked_pcm_sink_on_chunk() {
     let sentence_sink = Arc::new(VecSentenceSink::new());
     let first_chunk_seen = Arc::new(Notify::new());
@@ -349,7 +359,7 @@ async fn cancel_handle_interrupts_blocked_pcm_sink_on_chunk() {
     assert_eq!(outcome.stats.pcm_chunks_forwarded, 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_handle_interrupts_pending_on_sentence_end_without_reawaiting() {
     let sentence_sink = Arc::new(VecSentenceSink::new());
     let sentence_end_entered = Arc::new(Notify::new());
@@ -402,7 +412,7 @@ async fn cancel_handle_interrupts_pending_on_sentence_end_without_reawaiting() {
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_during_on_sentence_skips_backend_open_and_notifies_pcm_sink() {
     let sentence_sink = Arc::new(CancellingSentenceSink::new());
     let pcm_sink = Arc::new(TrackingPcmSink::new(Arc::new(Notify::new()), false));
@@ -448,7 +458,7 @@ fn cancel_outside_tokio_runtime_still_marks_cancelled() {
     assert!(pipeline.is_cancelled());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancel_and_flush_waits_for_active_audio_guard_before_flushing() {
     let sink = Arc::new(VecSentenceSink::new());
     let pcm = Arc::new(TrackingPcmSink::new(Arc::new(Notify::new()), false));
@@ -458,7 +468,7 @@ async fn cancel_and_flush_waits_for_active_audio_guard_before_flushing() {
         .build()
         .unwrap();
 
-    let guard = ActiveAudioGuard::enter(&pipeline.coord);
+    let guard = ActiveAudioGuard::enter(&pipeline.coord.pending.lock().unwrap().playback);
     let cancel = pipeline.cancel_handle();
     let flush_task = tokio::spawn(async move { cancel.cancel_and_flush().await });
 
@@ -477,7 +487,10 @@ async fn cancel_and_flush_waits_for_active_audio_guard_before_flushing() {
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[path = "pipeline_flush_tests.rs"]
+mod flush_tests;
+
+#[tokio::test(start_paused = true)]
 async fn poll_force_flush_emits_pending_until_cancelled() {
     let sink = Arc::new(VecSentenceSink::new());
     let pipeline = TtsStreamingPipeline::builder()

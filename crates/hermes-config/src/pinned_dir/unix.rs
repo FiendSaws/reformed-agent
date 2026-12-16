@@ -147,19 +147,12 @@ pub(super) fn finish_readdir<T>(entries: Vec<T>, err_code: i32) -> io::Result<Ve
     }
 }
 
-// Disjoint bitmasks summed so mutation testing avoids equivalent `|` -> `^` mutants.
-const EXISTING_DIR_FLAGS: libc::c_int = libc::O_DIRECTORY + libc::O_NOFOLLOW + libc::O_CLOEXEC;
-const OPENAT_DIR_FLAGS: libc::c_int =
-    libc::O_RDONLY + libc::O_DIRECTORY + libc::O_NOFOLLOW + libc::O_CLOEXEC;
-const LOCK_FILE_FLAGS: libc::c_int =
-    libc::O_RDWR + libc::O_NOFOLLOW + libc::O_NONBLOCK + libc::O_CLOEXEC;
-const READ_FILE_FLAGS: libc::c_int =
-    libc::O_RDONLY + libc::O_NOFOLLOW + libc::O_NONBLOCK + libc::O_CLOEXEC;
-
 fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
+    // Independent open file descriptions keep concurrent readdir offsets separate.
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: `parent` is a valid directory fd and `c"."` is NUL-terminated.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let dup_fd = unsafe { libc::openat(parent, c".".as_ptr(), OPENAT_DIR_FLAGS) };
+    let dup_fd = unsafe { libc::openat(parent, c".".as_ptr(), flags) };
     let dup_fd = (dup_fd >= 0)
         .then_some(dup_fd)
         .ok_or_else(io::Error::last_os_error)?;
@@ -169,53 +162,46 @@ fn open_raw_dir(parent: RawFd) -> io::Result<RawDirGuard> {
     RawDirGuard::from_raw(dup_fd, raw)
 }
 
-fn classify_root_open_error(path: &Path, err: io::Error) -> PinnedDirOpen {
-    if err.kind() == ErrorKind::NotFound {
-        return PinnedDirOpen::Missing;
+fn collect_entry(
+    entries: &mut Vec<PinnedEntryStat>,
+    entry: io::Result<PinnedEntryStat>,
+) -> io::Result<()> {
+    match entry {
+        Ok(stat) => entries.push(stat),
+        // A rotating log or SQLite sidecar can vanish between readdir and fstatat.
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
     }
-    if err.raw_os_error() == Some(libc::ELOOP)
-        || std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-    {
-        return PinnedDirOpen::Link;
-    }
-    PinnedDirOpen::Other(err)
+    Ok(())
 }
 
 impl PinnedDir {
     pub fn open_existing(path: &Path) -> io::Result<Option<Self>> {
-        match OpenOptions::new()
-            .read(true)
-            .custom_flags(EXISTING_DIR_FLAGS)
-            .open(path)
-        {
+        let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        match OpenOptions::new().read(true).custom_flags(flags).open(path) {
             Ok(dir) => Ok(Some(Self { dir })),
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
         }
     }
 
-    pub fn open_existing_checked(path: &Path) -> PinnedDirOpen {
-        match OpenOptions::new()
-            .read(true)
-            .custom_flags(EXISTING_DIR_FLAGS)
-            .open(path)
-        {
-            Ok(dir) => PinnedDirOpen::Opened(Self { dir }),
-            Err(err) => classify_root_open_error(path, err),
-        }
+    pub fn open_child_dir(&self, name: &str) -> io::Result<Option<Self>> {
+        self.open_child_dir_os(OsStr::new(name))
     }
 
-    pub fn open_child_dir(&self, name: &str) -> io::Result<Option<Self>> {
-        let Some(dir) = openat_file(self.dir.as_raw_fd(), name, OPENAT_DIR_FLAGS)? else {
+    fn open_child_dir_os(&self, name: &OsStr) -> io::Result<Option<Self>> {
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let Some(dir) = openat_file_os(self.dir.as_raw_fd(), name, flags)? else {
             return Ok(None);
         };
         Ok(Some(Self { dir }))
     }
 
     pub fn open_child_dir_checked(&self, name: &OsStr) -> PinnedDirOpen {
-        match openat_file_os(self.dir.as_raw_fd(), name, OPENAT_DIR_FLAGS) {
-            Ok(Some(dir)) => PinnedDirOpen::Opened(Self { dir }),
+        match self.open_child_dir_os(name) {
+            Ok(Some(dir)) => PinnedDirOpen::Opened(dir),
             Ok(None) => PinnedDirOpen::Missing,
+            Err(err) if err.kind() == ErrorKind::InvalidInput => PinnedDirOpen::Other(err),
             Err(err) => self.classify_child_open_error(name, err),
         }
     }
@@ -235,7 +221,8 @@ impl PinnedDir {
     }
 
     pub fn lock_existing_regular_file(&self, name: &str) -> io::Result<Option<File>> {
-        let Some(file) = openat_file(self.dir.as_raw_fd(), name, LOCK_FILE_FLAGS)? else {
+        let flags = libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        let Some(file) = openat_file(self.dir.as_raw_fd(), name, flags)? else {
             return Ok(None);
         };
         ensure_regular_file(&file)?;
@@ -272,12 +259,13 @@ impl PinnedDir {
             if bytes == b"." || bytes == b".." {
                 continue;
             }
-            entries.push(stat_entry(self.dir.as_raw_fd(), cname)?);
+            collect_entry(&mut entries, stat_entry(self.dir.as_raw_fd(), cname))?;
         }
     }
 
     pub fn read_regular_file(&self, name: &str) -> io::Result<Vec<u8>> {
-        let mut file = openat_file(self.dir.as_raw_fd(), name, READ_FILE_FLAGS)?
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        let mut file = openat_file(self.dir.as_raw_fd(), name, flags)?
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "entry disappeared"))?;
         ensure_regular_file(&file)?;
         let mut bytes = Vec::new();
@@ -287,26 +275,24 @@ impl PinnedDir {
 }
 
 #[cfg(test)]
-mod flag_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn open_flag_constants_match_expected_bitmasks() {
-        assert_eq!(
-            EXISTING_DIR_FLAGS,
-            libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
-        );
-        assert_eq!(
-            OPENAT_DIR_FLAGS,
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
-        );
-        assert_eq!(
-            LOCK_FILE_FLAGS,
-            libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC
-        );
-        assert_eq!(
-            READ_FILE_FLAGS,
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC
-        );
+    fn disappearing_file_preserves_siblings_but_other_stat_errors_propagate() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = File::open(root.path()).unwrap();
+        let mut entries = Vec::new();
+        for name in [c"first", c"vanished", c"last"] {
+            if name != c"vanished" {
+                std::fs::write(root.path().join(name.to_str().unwrap()), b"test").unwrap();
+            }
+            collect_entry(&mut entries, stat_entry(dir.as_raw_fd(), name)).unwrap();
+        }
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "first");
+        assert_eq!(entries[1].name, "last");
+        let err = collect_entry(&mut entries, Err(ErrorKind::PermissionDenied.into())).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
     }
 }
