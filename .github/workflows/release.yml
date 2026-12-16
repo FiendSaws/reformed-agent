@@ -427,7 +427,9 @@ jobs:
           - runner: macos-latest
             platform: macos
             artifact: reformed-desktop-macos-aarch64.dmg
-          - runner: ubuntu-latest
+          # Build and smoke-test on 24.04. A newer runner can silently raise
+          # the AppImage's glibc requirement for the desktop or bundled engine.
+          - runner: ubuntu-24.04
             platform: linux
             artifact: reformed-desktop-linux-x86_64.AppImage
     runs-on: ${{ matrix.runner }}
@@ -596,6 +598,17 @@ jobs:
           # Smoke extract and execute AppRun + bundled engine without FUSE.
           mkdir -p smoke-extract
           (cd smoke-extract && "../dist/${ARTIFACT}" --appimage-extract >/dev/null)
+          # Keep the Ubuntu 24.04 ceiling even if the packaging runner changes.
+          set -o pipefail
+          for bin in reformed-desktop reformed; do
+            glibc=$(LC_ALL=C readelf --version-info --wide "smoke-extract/squashfs-root/usr/bin/${bin}" |
+              awk '$2 == "Name:" && $3 ~ /^GLIBC_[0-9]/ { print substr($3, 7) }' | sort -V | tail -n 1)
+            if [[ -z "${glibc}" ]] || ! dpkg --compare-versions "${glibc}" le 2.39; then
+              echo "::error::${bin} requires glibc ${glibc:-unknown}, expected 2.39 or earlier"
+              exit 1
+            fi
+            echo "${bin} requires glibc ${glibc}"
+          done
           for doc in LICENSE NOTICE UPSTREAM_ATTRIBUTION.md; do
             test -s "smoke-extract/squashfs-root/usr/share/doc/reformed-desktop/${doc}"
           done
@@ -933,7 +946,9 @@ jobs:
             arch: arm
             artifact: reformed-agent-linux-armv7-musl.tar.gz
             qemu: arm
-          - runner: ubuntu-latest
+          # Docker 29.4.2 on Ubuntu 26.04 blocks i386 networking during apt.
+          # See actions/runner-images#14790. Keep this in sync with container.
+          - runner: ubuntu-24.04
             platform: linux/386
             arch: "386"
             artifact: reformed-agent-linux-i686-musl.tar.gz
@@ -1079,7 +1094,7 @@ jobs:
       group: release-publish
       queue: max
     if: startsWith(github.ref, 'refs/tags/')
-    needs: sign
+    needs: [sign, container-build]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -1177,7 +1192,8 @@ jobs:
       queue: max
     if: startsWith(github.ref, 'refs/tags/')
     needs: [qualify, publish, container-build]
-    runs-on: ubuntu-latest
+    # The multi-platform build also runs apt in the 386 image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read

@@ -38,6 +38,7 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-audit@0.23.0
+          fallback: none
       # Called directly, not as `cargo audit`, so rust-toolchain.toml does not
       # make rustup install a toolchain this job never uses.
       - name: cargo audit (push and PR)
@@ -61,6 +62,7 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-deny@0.22.3
+          fallback: none
       - name: cargo deny check
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -81,8 +83,7 @@ jobs:
         with:
           fail-on-severity: moderate
 
-  # Static checks on the workflow files themselves. Installed with cargo so the
-  # job adds no Python; RUSTUP_TOOLCHAIN keeps rust-toolchain.toml out of it.
+  # The pinned installer verifies the release checksum before running zizmor.
   workflows:
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -92,9 +93,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install zizmor
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: cargo install zizmor --locked --version 1.33.1
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: zizmor@1.33.1
+          fallback: none
       - name: zizmor
         env:
           GH_TOKEN: ${{ github.token }}

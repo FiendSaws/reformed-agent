@@ -10,7 +10,7 @@
 <div align="center">
 
 [![CI](https://github.com/yungSNAT/reformed-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yungSNAT/reformed-agent/actions/workflows/ci.yml?query=branch%3Amain) [![Codecov](https://codecov.io/gh/yungSNAT/reformed-agent/branch/main/graph/badge.svg)](https://app.codecov.io/gh/yungSNAT/reformed-agent/tree/main) [![Mutation score (cron notifications)](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FyungSNAT%2Freformed-agent%2Fmain%2F.github%2Fmutation-score%2Fbadge.json)](.github/mutation-score/report.md) [![Audit](https://github.com/yungSNAT/reformed-agent/actions/workflows/audit.yml/badge.svg?branch=main)](https://github.com/yungSNAT/reformed-agent/actions/workflows/audit.yml?query=branch%3Amain) [![SonarCloud](https://sonarcloud.io/api/project_badges/measure?project=yungSNAT_reformed-agent&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=yungSNAT_reformed-agent)<br> [![VirusTotal lookup](.github/assets/badges/virustotal.svg)](https://www.virustotal.com/gui/home/search)
-[![rust: 1.99.1](.github/assets/badges/rust.svg)](rust-toolchain.toml) [![licence: MIT](.github/assets/badges/licence.svg)](#licence)
+[![rust: 1.100.1](.github/assets/badges/rust.svg)](docs/releases/v0.25.0.md#rust-11001) [![licence: MIT](.github/assets/badges/licence.svg)](#licence)
 
 [![CodeQL](https://github.com/yungSNAT/reformed-agent/actions/workflows/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/yungSNAT/reformed-agent/actions/workflows/github-code-scanning/codeql) [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/yungSNAT/reformed-agent?label=Scorecard&labelColor=000000&style=flat)](https://scorecard.dev/viewer/?uri=github.com/yungSNAT/reformed-agent) [![Glama MCP server](https://glama.ai/mcp/servers/yungSNAT/reformed-agent/badges/score.svg)](https://glama.ai/mcp/servers/yungSNAT/reformed-agent)
 
@@ -26,14 +26,14 @@ Reformed Agent is a Rust-first autonomous agent runtime based on Hermes Agent th
 
 ### Prebuilt binaries
 
-Linux and macOS (`x86_64` and `aarch64` in v0.24.0):
+Linux (`x86_64`, `aarch64`, `armv7` hard float, `i686` and `riscv64`) and macOS (`x86_64` and `aarch64`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.sh -o install.sh
 bash install.sh
 ```
 
-Windows (`x86_64` in v0.24.0, PowerShell):
+Windows (`x86_64`, `aarch64` and `i686`, PowerShell):
 
 ```powershell
 irm https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.ps1 -OutFile install.ps1
@@ -67,8 +67,8 @@ Rocky Linux 9, Fedora 42). The `aarch64` packages hold the glibc build, which ne
 (Ubuntu 24.04, Debian 13, Fedora 40, Rocky Linux 10), and declare it. Check the file against `SHA256SUMS` first, as for an archive. Remove it with
 `dpkg --purge reformed-agent` or `rpm -e reformed-agent`. The packages run no scripts.
 
-After v0.24.0 the release workflow added Linux musl targets for `aarch64`, `armv7`,
-`i686` and `riscv64` and Windows targets for `aarch64` and `i686`. Check the
+[v0.25.0](./docs/releases/v0.25.0.md) adds Linux musl archives for `aarch64`,
+`armv7`, `i686` and `riscv64` and Windows archives for `aarch64` and `i686`. Check the
 [release assets](https://github.com/yungSNAT/reformed-agent/releases) for your
 architecture before installing. The workflow tests `armv7` and `riscv64` under
 QEMU user emulation. We have no test results from physical boards for those targets.
@@ -113,8 +113,8 @@ gh attestation verify hermes-linux-x86_64.tar.gz --repo yungSNAT/reformed-agent
 
 ### Container image
 
-The v0.24.0 Linux image supports `amd64` and `arm64`. The release workflow added
-`arm/v7`, `386` and `riscv64` after that tag. The image includes the release binary
+The Linux image supports `amd64`, `arm64`, `arm/v7`, `386` and
+`riscv64`. The image includes the release binary
 on Debian 13 with `sh`, `bash` and `git` for the agent's terminal and Git tools.
 `<version>` is the release without its `v`; `latest` names the highest stable release.
 The image runs as user 10000 and keeps its profile in `/data`; for a bind mount, add
@@ -153,8 +153,8 @@ A Pi with an `aarch64` kernel can still run 32-bit Raspberry Pi OS. If
 
 For 64-bit Arm user space, the installer needs glibc 2.39 or later. Check
 the version with `getconf GNU_LIBC_VERSION`. For Armv7 hard float and RISC-V
-(`riscv64`), it needs a matching musl archive. v0.24.0 lacks those archives
-and the 64-bit Arm musl archive.
+(`riscv64`), it needs a matching musl archive. Use v0.25.0 or later for
+those archives and the 64-bit Arm musl archive.
 
 **If your release lacks a suitable binary**, install Rust and build from source.
 
@@ -201,7 +201,11 @@ If the Windows installer finished but v0.23.0 did not open, install
 [v0.23.1](./docs/releases/v0.23.1.md) or later. The app and its bundled
 engine now start without a separate Visual C++ runtime.
 
-On Linux, the AppImage needs `libxkbcommon-x11` to open a window under X11.
+If the v0.25.0 AppImage reports that `GLIBC_2.43` is missing, download
+[v0.25.1](./docs/releases/v0.25.1.md) or later. The v0.25.1 desktop and
+bundled engine both run on Ubuntu 24.04 with glibc 2.39.
+
+The AppImage needs `libxkbcommon-x11` to open a window under X11.
 If it reports a missing `libxkbcommon-x11.so` on Debian or Ubuntu, install the
 `libxkbcommon-x11-0` package via `apt install libxkbcommon-x11-0` (with administrator privileges). Then launch the app from the download
 directory.
@@ -629,7 +633,13 @@ Python executable for that environment if it differs from `python3`.
 CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-target} cargo run --locked -q -p hermes-parity-tools -- run-repo-ci
 ```
 
-Run it on Linux; it is not supported on Windows.
+On Windows (PowerShell 7, with Git Bash and Python 3 installed):
+
+```powershell
+cargo run --locked -q -p hermes-parity-tools -- run-repo-ci
+```
+
+Set `$env:PARITY_PYTHON` if your Python 3 executable with pytest 9.2.0 is not on `PATH`.
 
 The Rust toolchain is pinned in [`rust-toolchain.toml`](./rust-toolchain.toml). See [docs/demo.md](./docs/demo.md) for the one-command demo/readiness path.
 

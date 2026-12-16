@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::time::Duration;
 
+use crate::media_input::{audio_block_token_estimate, is_audio_content_block};
 use crate::model_metadata::estimate_tokens_rough;
 pub use crate::model_metadata::IMAGE_TOKEN_ESTIMATE;
 
@@ -482,6 +483,9 @@ pub fn count_content_tokens(content: &Value) -> u64 {
                 if is_image_content_block(block) {
                     return IMAGE_TOKEN_ESTIMATE;
                 }
+                if is_audio_content_block(block) {
+                    return audio_block_token_estimate(block);
+                }
                 if let Some(s) = block.as_str() {
                     return estimate_tokens_rough(s);
                 }
@@ -762,5 +766,37 @@ mod tests {
         let second = estimate_tokens_rough(&calls[1].to_string());
         let msg = json!({"role": "assistant", "content": null, "tool_calls": calls});
         assert_eq!(estimate_message_tokens(&msg), 4 + first + second);
+    }
+
+    #[test]
+    fn estimate_message_tokens_distinguishes_signed_zero_and_scalar_forms() {
+        // The 28-character block with 0.0 costs 7 tokens plus 4 for the role.
+        // The minus sign starts another token. Revisit both after other scalars.
+        for (amount, expected) in [
+            (json!(0.0), 11),
+            (json!(-0.0), 12),
+            (json!(0), 11),
+            (json!(-1.0), 12),
+            (json!(false), 12),
+            (json!(0.0), 11),
+            (json!(-0.0), 12),
+        ] {
+            let message = json!({
+                "role": "tool",
+                "content": [{"type": "data", "amount": amount}]
+            });
+            assert_eq!(estimate_message_tokens(&message), expected, "{message}");
+        }
+    }
+
+    #[test]
+    fn count_content_tokens_prices_audio_blocks_by_duration_not_base64() {
+        let payload = "A".repeat(40_000);
+        let content = json!([
+            {"type": "text", "text": "listen"},
+            {"type": "input_audio", "input_audio": {"data": payload, "format": "mp3", "duration_secs": 3.0}}
+        ]);
+        let estimate = count_content_tokens(&content);
+        assert_eq!(estimate, estimate_tokens_rough("listen") + 30);
     }
 }

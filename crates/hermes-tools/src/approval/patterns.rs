@@ -109,11 +109,26 @@ fn stop_system(verb_end: &str) -> Regex {
         (?:
             (?:shutdown|reboot|halt|poweroff){verb_end}|
             (?:init|telinit)\s+(?:0|6)\b|
-            systemctl\s+(?:poweroff|reboot|halt)\b
+            systemctl\s+(?:poweroff|reboot|halt|kexec)\b
         )
         "
     ))
     .unwrap()
+}
+
+/// `sudo` in list mode (`-l` / `--list`), allowing only unambiguous
+/// non-interactive flags ahead of it so `-p -l` or `-ul` still trips.
+static SUDO_LIST_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:;|&&|\|\||`|\$\()?\s*sudo[ \t]+(?:(?:-n+|--non-interactive)[ \t]+)*(?:-n*l[ln]*|--list)[ \t]",
+    )
+    .unwrap()
+});
+
+pub(super) fn matches_stop_system(stop_system: &Regex, text: &str) -> bool {
+    stop_system
+        .find_iter(text)
+        .any(|matched| !SUDO_LIST_PREFIX.is_match(matched.as_str()))
 }
 
 static HARDLINE_STOP_SYSTEM: LazyLock<Regex> = LazyLock::new(|| stop_system(r"\b"));

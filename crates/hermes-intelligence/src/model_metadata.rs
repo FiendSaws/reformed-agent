@@ -44,6 +44,10 @@ pub struct ModelMetadataEntry {
     #[serde(default)]
     pub supports_vision: bool,
     #[serde(default)]
+    pub supports_audio: bool,
+    #[serde(default)]
+    pub supports_video: bool,
+    #[serde(default)]
     pub supports_tools: bool,
     #[serde(default)]
     pub supports_streaming: bool,
@@ -79,6 +83,8 @@ static DEFAULT_CONTEXT_LENGTHS: &[(&str, u64)] = &[
     // Older Claude
     ("claude", 200_000),
     // OpenAI
+    ("gpt-6.3-astra", 1_000_000),
+    ("gpt-6.3", 1_000_000),
     ("gpt-4.1", 1_047_576),
     ("gpt-5", 128_000),
     ("gpt-4", 128_000),

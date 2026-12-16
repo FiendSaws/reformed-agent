@@ -20,6 +20,54 @@ fn mountinfo_parser_decodes_octal_and_non_utf8_and_fails_closed_on_malformed() {
 }
 
 #[test]
+fn namespace_mounts_keep_their_boundaries_without_blocking_unrelated_homes() {
+    let sample = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                   45 22 0:4 net:[4026533000] /run/netns/one rw shared:1 - nsfs nsfs rw\n\
+                   46 22 0:4 net:[4026533000] /tmp/home/net rw - nsfs nsfs rw\n";
+    let entries = parse_mountinfo_entries(sample).unwrap();
+    let targets = parse_mountinfo_targets(sample).unwrap();
+    assert!(path_is_linux_mount(Path::new("/tmp/home/net"), &targets));
+    assert_eq!(entries[1].root, b"net:[4026533000]");
+    let protected = [b"/run/netns".to_vec()];
+    assert!(backing_path_aliases_protected(b"/tmp/home/net", &protected, &[], &entries).unwrap());
+    assert!(!backing_path_aliases_protected(b"/home/user", &protected, &[], &entries).unwrap());
+}
+
+#[test]
+fn only_well_formed_namespace_roots_on_nsfs_can_be_relative() {
+    for kind in ["net", "mnt", "uts", "ipc", "user", "pid", "cgroup", "time"] {
+        let line = format!("1 2 0:4 {kind}:[1] /mnt rw - nsfs nsfs rw\n");
+        assert!(parse_mountinfo_entries(line.as_bytes()).is_ok(), "{kind}");
+    }
+    for root in [
+        "relative",
+        "other:[3]",
+        "net:[]",
+        "net:[-1]",
+        "net:[+1]",
+        "net:[0]",
+        "net:[01]",
+        "net:[3a]",
+        "net:[2",
+        "net:[2]/",
+        "net:[2]/dir",
+        "net:[18446744073709551616]",
+        "net:[2]\\000",
+        "net:[\\377]",
+    ] {
+        let line = format!("1 2 0:4 {root} /mnt rw - nsfs nsfs rw\n");
+        assert!(parse_mountinfo_entries(line.as_bytes()).is_err(), "{root}");
+    }
+    for line in [
+        "1 2 0:4 net:[1] /mnt rw - ext4 nsfs rw",
+        "1 2 0:4 net:[1] relative rw - nsfs nsfs rw",
+        "1 2 0:4 net:[1] /bad\\000 rw - nsfs nsfs rw",
+    ] {
+        assert!(parse_mountinfo_entries(line.as_bytes()).is_err(), "{line}");
+    }
+}
+
+#[test]
 fn backing_path_alias_refuses_bind_mounted_protected_subdirs_and_allows_separate_home() {
     let mountinfo = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
                       30 22 8:2 / /home rw - ext4 /dev/sda2 rw\n\

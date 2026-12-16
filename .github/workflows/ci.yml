@@ -69,10 +69,11 @@ jobs:
           while IFS= read -r -d '' f; do
             [ -n "$f" ] || continue
             case "$f" in
+              # Rust tests read these files or embed them at compile time.
+              README.md|crates/*.md|docs/parity/*.json|docs/parity/upstream-reference.txt|docs/architecture/rust-module-size-allowlist.txt)
+                rust_changed=true
+                ;;
               *.md|docs/*|website/*|.github/mutation-score/*|.github/dependabot.yml|.github/ISSUE_TEMPLATE/*|.github/assets/*|LICENSE|NOTICE|CHANGELOG*)
-                if [ "$f" = "docs/parity/upstream-reference.txt" ]; then
-                  rust_changed=true
-                fi
                 ;;
               ui-tui/*)
                 ui_tui=true
@@ -114,7 +115,7 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: "0"
       HERMES_NO_BROWSER: "1"
-      RUN_FULL: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.rust_changed == 'true' || needs.changes.outputs.ci_script_changed == 'true' }}
+      RUN_FULL: ${{ github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.rust_changed != 'false' || needs.changes.outputs.ci_script_changed != 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

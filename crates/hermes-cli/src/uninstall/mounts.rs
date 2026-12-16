@@ -73,6 +73,22 @@ fn is_valid_mount_dev_id(raw: &[u8]) -> bool {
         && min.iter().all(|b| b.is_ascii_digit())
 }
 
+// Linux nsfs names a namespace by type and inode instead of an absolute path.
+// Keep that identity and the mount point for alias and boundary checks.
+fn is_namespace_root(raw: &[u8]) -> bool {
+    let Some((kind, inode)) = std::str::from_utf8(raw)
+        .ok()
+        .and_then(|name| name.strip_suffix(']')?.split_once(":["))
+    else {
+        return false;
+    };
+    matches!(
+        kind,
+        "net" | "mnt" | "uts" | "ipc" | "user" | "pid" | "cgroup" | "time"
+    ) && matches!(inode.as_bytes().first(), Some(b'1'..=b'9'))
+        && inode.parse::<u64>().is_ok()
+}
+
 /// Parses Linux `/proc/self/mountinfo` bytes into validated mount entries
 /// `(dev_id, root, mount_point)`. Fails closed on empty or malformed input.
 pub(super) fn parse_mountinfo_entries(bytes: &[u8]) -> Result<Vec<MountInfoEntry>, &'static str> {
@@ -94,7 +110,8 @@ pub(super) fn parse_mountinfo_entries(bytes: &[u8]) -> Result<Vec<MountInfoEntry
         }
         let root = trim_trailing_slash(unescape_mountinfo_bytes(fields[3])?);
         let mount_point = trim_trailing_slash(unescape_mountinfo_bytes(fields[4])?);
-        if !root.starts_with(b"/")
+        let namespace = fields[sep_pos + 1] == b"nsfs" && is_namespace_root(fields[3]);
+        if (!root.starts_with(b"/") && !namespace)
             || root.contains(&0)
             || !mount_point.starts_with(b"/")
             || mount_point.contains(&0)

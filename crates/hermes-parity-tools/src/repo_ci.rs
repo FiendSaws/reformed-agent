@@ -29,8 +29,8 @@ UPSTREAM_URL           Upstream remote URL (default: NousResearch/hermes-agent).
 UPSTREAM_REVISION      Upstream commit or branch to gate against (default: the\n                         \
 pinned revision; use main to measure current drift).\n  \
 SKIP_UPSTREAM_FETCH    true/false; use the existing upstream/parity-reference.\n\n\
-Tested on Linux; written for macOS too, but no CI job runs it there. Not\n\
-supported on Windows, where it exits with an error before any step.",
+Tested on Linux and Windows (requires Git Bash and Python 3 on Windows; set\n\
+PARITY_PYTHON if python3 is not on PATH); written for macOS too.",
     args_override_self = true
 )]
 pub struct RepoCiArgs {
@@ -319,9 +319,84 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
+fn is_python3_executable(candidate: &str) -> bool {
+    Command::new(candidate)
+        .args([
+            "-c",
+            "import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn resolve_python3_with(
+    get: &dyn Fn(&str) -> Option<String>,
+    probe: &dyn Fn(&str) -> bool,
+) -> Result<String, String> {
+    if let Some(custom) = get("PARITY_PYTHON").filter(|value| !value.is_empty()) {
+        if probe(&custom) {
+            return Ok(custom);
+        }
+        return Err(format!(
+            "run-repo-ci: PARITY_PYTHON `{custom}` is not a working Python 3 executable."
+        ));
+    }
+    #[cfg(windows)]
+    let candidates: &[&str] = &["python3", "python"];
+    #[cfg(not(windows))]
+    let candidates: &[&str] = &["python3"];
+    for candidate in candidates {
+        if probe(candidate) {
+            return Ok((*candidate).to_string());
+        }
+    }
+    Err(
+        "run-repo-ci: Python 3 not found on PATH; install Python 3 or set PARITY_PYTHON."
+            .to_string(),
+    )
+}
+
+fn resolve_platform_program(program: &str, bash_override: Option<&str>) -> String {
+    if program == "bash" {
+        if let Some(bash) = bash_override {
+            return bash.to_string();
+        }
+    }
+    program.to_string()
+}
+
+fn resolve_program(
+    program: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+    python3: Option<&str>,
+) -> String {
+    if program == "python3" {
+        if let Some(resolved) = python3 {
+            return resolved.to_string();
+        }
+        if let Some(custom) = get("PARITY_PYTHON").filter(|value| !value.is_empty()) {
+            return custom;
+        }
+    }
+    let bash_bin = crate::script_helpers::bash();
+    resolve_platform_program(program, Some(bash_bin.as_str()))
+}
+
+#[cfg(test)]
 fn spawn(root: &Path, command: &[String], quiet: bool) -> i32 {
-    let mut process = Command::new(&command[0]);
+    spawn_with_python(root, command, quiet, None)
+}
+
+fn spawn_with_python(root: &Path, command: &[String], quiet: bool, python3: Option<&str>) -> i32 {
+    let get = |name: &str| std::env::var(name).ok();
+    let program = resolve_program(&command[0], &get, python3);
+    let mut process = Command::new(&program);
     process.args(&command[1..]).current_dir(root);
+    if let Some(py) = python3.filter(|_| get("PARITY_PYTHON").is_none_or(|v| v.is_empty())) {
+        process.env("PARITY_PYTHON", py);
+    }
     if quiet {
         process.stdout(Stdio::null()).stderr(Stdio::null());
     }
@@ -341,12 +416,25 @@ fn spawn(root: &Path, command: &[String], quiet: bool) -> i32 {
     }
 }
 
-/// Windows is refused before any step: see the after-help.
+/// Supported host platforms: Linux, macOS, and Windows.
 fn check_platform(os: &str) -> Result<(), String> {
-    if os == "windows" {
-        return Err("run-repo-ci: not supported on Windows; run it on Linux.".to_string());
+    if matches!(os, "linux" | "macos" | "windows") {
+        Ok(())
+    } else {
+        Err(format!("run-repo-ci: unsupported host OS `{os}`."))
     }
-    Ok(())
+}
+
+fn resolve_host_python3(
+    os: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+    probe: &dyn Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
+    if os == "windows" {
+        resolve_python3_with(get, probe).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 pub fn run(args: RepoCiArgs) -> Result<i32, String> {
@@ -356,12 +444,13 @@ pub fn run(args: RepoCiArgs) -> Result<i32, String> {
         .canonicalize()
         .map_err(|error| format!("{}: {error}", root.display()))?;
     let get = |name: &str| std::env::var(name).ok();
+    let python3 = resolve_host_python3(std::env::consts::OS, &get, &is_python3_executable)?;
     let mut err = std::io::stderr();
     let config = config(&root, args.skip_upstream_fetch, &get, &mut err)?;
     let mut out = std::io::stdout();
     let code = execute(&config, &mut out, &mut |command, quiet| {
         let _ = std::io::stdout().flush();
-        spawn(&config.root, command, quiet)
+        spawn_with_python(&config.root, command, quiet, python3.as_deref())
     });
     Ok(code)
 }

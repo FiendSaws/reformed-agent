@@ -957,7 +957,7 @@ fn hardline_text_reason(
     if HARDLINE_KILL_ALL.is_match(&normalized) {
         return Some("system-wide kill");
     }
-    if stop_system.is_match(&normalized) {
+    if matches_stop_system(stop_system, &normalized) {
         return Some("host shutdown/reboot/halt");
     }
     if !sudo_password_configured && SUDO_STDIN_GUARD.is_match(&normalized) {

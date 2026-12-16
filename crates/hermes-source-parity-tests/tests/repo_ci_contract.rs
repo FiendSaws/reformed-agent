@@ -79,6 +79,54 @@ fn readme_names_repo_ci_as_gold_standard() {
     assert!(text.contains("-p hermes-parity-tools -- run-repo-ci"));
 }
 
+#[cfg(unix)]
+#[test]
+fn rust_ci_classifies_test_inputs_before_documentation() {
+    for file in ["ci.yml", "ci-ready.yml", "ci-arm64.yml"] {
+        let workflow = read(&format!(".github/workflows/{file}"));
+        // A missing classifier output must run the tests, too.
+        let output = "needs.changes.outputs.rust_changed";
+        assert!(workflow.contains(output), "{file}");
+        assert!(
+            workflow
+                .split(output)
+                .skip(1)
+                .all(|s| s.starts_with(" != 'false'")),
+            "{file}"
+        );
+        let start = workflow.find("while IFS=").expect("changed paths loop");
+        let end = workflow
+            .find("done < \"$tmp\"")
+            .expect("changed paths input");
+        let script = format!(
+            "set -e\nrust_changed=false\n{}done < <(printf '%s\\0' \"$@\")\necho \"$rust_changed\"",
+            &workflow[start..end]
+        );
+        for (path, expected) in [
+            ("docs/parity/fork-carry-contracts.v1.json", "true"),
+            ("docs/parity/test-intent-domains.json", "true"),
+            ("docs/parity/upstream-reference.txt", "true"),
+            ("docs/architecture/rust-module-size-allowlist.txt", "true"),
+            (
+                "crates/hermes-parity-tools/src/skill_docs/bundled-head.md",
+                "true",
+            ),
+            ("README.md", "true"),
+            ("docs/desktop-chats.md", "false"),
+            ("website/sidebars.ts", "false"),
+            ("ui-tui/src/index.ts", "false"),
+        ] {
+            let result = std::process::Command::new("bash")
+                .args(["-c", &script, file, path, "docs/guide.md"])
+                .output()
+                .expect("run workflow path classifier");
+            assert!(result.status.success(), "{file} {path}: {result:?}");
+            let value = String::from_utf8(result.stdout).unwrap();
+            assert_eq!(value.trim(), expected, "{file} {path}");
+        }
+    }
+}
+
 #[test]
 fn cross_images_are_pinned_by_digest_for_every_built_target() {
     let workflow = read(".github/workflows/ci-ready.yml");

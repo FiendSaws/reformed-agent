@@ -20,8 +20,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
-  test-linux-arm64:
+  changes:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust_changed: ${{ steps.classify.outputs.rust_changed }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify changed paths
+        id: classify
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "rust_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          if ! git rev-parse --verify --quiet HEAD^2 >/dev/null || ! git diff --name-only --no-renames -z HEAD^1 HEAD > "$tmp"; then
+            echo "rust_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rust_changed=false
+          while IFS= read -r -d '' f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              # Rust tests read these files or embed them at compile time.
+              README.md|crates/*.md|docs/parity/*.json|docs/parity/upstream-reference.txt|docs/architecture/rust-module-size-allowlist.txt)
+                rust_changed=true
+                ;;
+              *.md|docs/*|website/*|ui-tui/*|.github/mutation-score/*|.github/dependabot.yml|.github/ISSUE_TEMPLATE/*|.github/assets/*|LICENSE|NOTICE|CHANGELOG*)
+                ;;
+              *)
+                rust_changed=true
+                ;;
+            esac
+          done < "$tmp"
+
+          echo "rust_changed=$rust_changed" >> "$GITHUB_OUTPUT"
+
+  test-linux-arm64:
+    needs: [changes]
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' ||
+        (!github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.rust_changed != 'false')))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -50,6 +103,23 @@ jobs:
         with:
           tool: cargo-nextest@0.9.150
           fallback: none
+      - name: Install mold linker
+        run: |
+          retry_apt() {
+            local attempt
+            for attempt in 1 2 3; do
+              if sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 "$@"; then
+                return 0
+              fi
+              echo "::warning::apt-get $1 failed (attempt $attempt/3)" >&2
+              if (( attempt < 3 )); then sleep "$((attempt * 5))"; fi
+            done
+            return 1
+          }
+          retry_apt update -qq
+          retry_apt install -y -qq --no-install-recommends mold clang
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
       - name: Tests
         run: |
           cargo nextest run --locked --workspace --no-fail-fast

@@ -19,6 +19,7 @@ mod http_security_edge_tests;
 mod http_security_tests;
 #[cfg(test)]
 mod http_security_transport_tests;
+pub mod http_store;
 pub mod serve;
 pub mod server;
 pub mod transport;
@@ -252,6 +253,10 @@ pub use client::{
     sanitize_mcp_name_component, LlmCallback, McpClient, McpConnects, McpDiscoveryReport,
     McpManager, McpProbeResult, McpServerConfig, McpServerStatus, PromptArgument, PromptInfo,
     PromptMessage, PromptResult, ResourceInfo, SamplingConfig, SamplingMetrics,
+};
+pub use http_store::{
+    validate_server_entry, validate_server_name, HttpMcpServerStore, NamedHttpMcpServer,
+    NamedHttpMcpServerSummary,
 };
 pub use serve::{
     ApprovalStore as McpApprovalStore, BridgeEvent, EventBridge, HermesMcpServe,

@@ -7,11 +7,11 @@
     "url": "https://github.com/yungSNAT/reformed-agent",
     "source": "github"
   },
-  "version": "0.24.0",
+  "version": "0.25.1",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/yungSNAT/reformed-agent/releases/download/v0.24.0/reformed-agent.mcpb",
+      "identifier": "https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.1/reformed-agent.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"

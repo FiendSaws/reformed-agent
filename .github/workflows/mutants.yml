@@ -96,10 +96,8 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
           fallback: none
-      # Listing builds nothing and took 8 seconds on a small diff. One shard per
-      # 12 mutants, at most 32, and none (so the shard job skips and the gate
-      # passes) when there are none. Past 2048 mutants (32 shards of 64) the
-      # shards could not finish, so the run fails here instead of starting them.
+      # Aim for 32 mutations per shard, up to 8 shards. Above 512 mutations,
+      # add only the shards needed to keep every job within its budget of 64.
       - name: Count the mutants and plan the shards
         id: plan
         if: steps.diff.outputs.empty == 'false'
@@ -113,31 +111,26 @@ jobs:
           if [ -z "$list_json" ]; then
             count=0
           else
-            count=$(printf '%s\n' "$list_json" | jq length)
+            count=$(jq -e 'if type == "array" then length else error("expected a mutant list") end' <<< "$list_json")
           fi
           [[ $count =~ ^[0-9]+$ ]] || { echo "could not count the mutants" >&2; exit 1; }
-          if [ "$count" -gt 2048 ]; then
-            msg="${count} mutants on changed lines exceeds the capacity of 2048 (32 shards of 64): split the pull request or add exclusions in .cargo/mutants.toml"
+          if (( count > 2048 )); then
+            msg="${count} mutations exceed the limit of 2048 (32 shards of 64). Split the change."
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
             echo "$msg" >&2
             exit 1
           fi
           n=$(( (count + 31) / 32 ))
-          if [ "$n" -gt 8 ]; then n=8; fi
+          if (( n > 8 )); then n=8; fi
+          if (( count > n * 64 )); then n=$(( (count + 63) / 64 )); fi
+          shards=$(jq -cn --argjson n "$n" '[range($n)]')
           echo "shard_count=${n}" >> "$GITHUB_OUTPUT"
-          echo "shards=$(jq -cn --argjson n "$n" '[range($n)]')" >> "$GITHUB_OUTPUT"
+          echo "shards=${shards}" >> "$GITHUB_OUTPUT"
           echo "${count} mutants on changed lines, in ${n} shards." >> "$GITHUB_STEP_SUMMARY"
 
-  # One serial run does not fit the job limit on a large diff: on one of 86
-  # mutants the baseline took 8.5 minutes, each mutant about 4.7 minutes and a
-  # hang up to 30 minutes. A shard of 12 mutants takes about 65 minutes. A
-  # 400-mutant change gets 32 shards of 12 or 13, about 70 minutes each (more
-  # if the runner pool queues them). The limits fit the 6-hour cap on hosted
-  # runners: 64 mutants take about 310 minutes, inside the 340-minute soft
-  # limit with room for one hang, so the capacity is 2048 mutants (32 x 64),
-  # checked in the diff job. Round-robin spreads slow packages evenly. Every
-  # shard must use the same arguments and denominator, or the shards will not
-  # agree on the split.
+  # At 4.7 minutes per mutation plus an 8.5-minute baseline, 64 mutations
+  # leave about 30 minutes for a timeout inside the 340-minute soft limit.
+  # Keep the same round-robin denominator across all batches.
   shard:
     needs: diff
     if: needs.diff.outputs.shards != '[]'
@@ -145,6 +138,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.diff.outputs.shards) }}
     env:

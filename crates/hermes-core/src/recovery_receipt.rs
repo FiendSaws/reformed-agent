@@ -9,6 +9,10 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +25,13 @@ pub const MAX_TEXT_CHARS: usize = 512;
 /// Maximum accepted on-disk journal file size in bytes (1 MiB).
 pub const MAX_JOURNAL_BYTES: u64 = 1_048_576;
 
+// A receipt ID is ASCII. Each retained non-control scalar takes at most four
+// JSON bytes. The remaining 128 cover field names, punctuation and a u64 time.
+const MAX_OUTCOME_GROWTH: u64 = (MAX_ID_LEN + 4 * MAX_TEXT_CHARS + 128) as u64;
 const JOURNAL_VERSION: u32 = 1;
+
+#[cfg(windows)]
+const LOCK_OPEN_FLAGS: u32 = 0x0020_0000; // FILE_FLAG_OPEN_REPARSE_POINT
 
 /// Durable lifecycle state for an external write intent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +53,12 @@ pub enum WriteOutcome {
         inspect_ref: String,
         marked_at_ms: u64,
     },
+}
+
+impl WriteOutcome {
+    fn is_unresolved(&self) -> bool {
+        matches!(self, Self::InFlight | Self::OutcomeUnknown { .. })
+    }
 }
 
 /// Caller replay directive returned during recovery and reconciliation.
@@ -119,6 +135,8 @@ pub struct WriteReceiptJournal {
 impl WriteReceiptJournal {
     /// Open or prepare the receipt journal under
     /// `<state_root>/sessions/<validated_session_id>/write_receipts.json`.
+    /// The caller supplies an existing, durable state root. Reads create
+    /// nothing. A write creates and syncs only the two journal directories.
     pub fn open(
         state_root: impl AsRef<Path>,
         session_id: &str,
@@ -144,6 +162,8 @@ impl WriteReceiptJournal {
     ///
     /// Refuses duplicate `intent_id` or `idempotency_key` values so a prior
     /// write can never be replayed under the same identity.
+    /// Dispatch only on success. A directory sync can fail after the intent
+    /// becomes visible, so inspect the existing intent on an I/O error.
     pub fn record_dispatch(
         &self,
         intent_id: &str,
@@ -157,6 +177,7 @@ impl WriteReceiptJournal {
         let idempotency_key = validate_identifier("idempotency_key", idempotency_key)?;
         let args_hash = validate_identifier("args_hash", args_hash)?;
 
+        let _guard = self.lock_for_update()?;
         let mut records = self.load_records()?;
         if records.contains_key(&intent_id) {
             return Err(RecoveryReceiptError::DuplicateDispatch {
@@ -181,7 +202,14 @@ impl WriteReceiptJournal {
             outcome: WriteOutcome::InFlight,
         };
         records.insert(intent_id, record.clone());
-        self.save_records(&records)?;
+        // Admission must leave every unfinished write room to settle, even if
+        // each receives a maximum-length receipt. Older journals may still
+        // record any settlement that fits without meeting this new reserve.
+        let unfinished = records
+            .values()
+            .filter(|r| r.outcome.is_unresolved())
+            .count();
+        self.save_records(records, unfinished as u64 * MAX_OUTCOME_GROWTH)?;
         Ok(record)
     }
 
@@ -197,6 +225,7 @@ impl WriteReceiptJournal {
         let receipt_id = validate_identifier("receipt_id", receipt_id)?;
         let summary = sanitize_bounded_text(summary);
 
+        let _guard = self.lock_for_update()?;
         let mut records = self.load_records()?;
         let Some(record) = records.get_mut(&intent_id) else {
             return Err(RecoveryReceiptError::NotFound { intent_id });
@@ -213,7 +242,7 @@ impl WriteReceiptJournal {
             confirmed_at_ms,
         };
         let updated = record.clone();
-        self.save_records(&records)?;
+        self.save_records(records, 0)?;
         Ok(updated)
     }
 
@@ -228,14 +257,16 @@ impl WriteReceiptJournal {
         now_ms: u64,
     ) -> Result<(WriteReceiptRecord, ReplayPolicy), RecoveryReceiptError> {
         let intent_id = validate_identifier("intent_id", intent_id)?;
+        let _guard = self.lock_for_update()?;
         let mut records = self.load_records()?;
         let Some(record) = records.get_mut(&intent_id) else {
             return Err(RecoveryReceiptError::NotFound { intent_id });
         };
-        if matches!(
-            record.outcome,
-            WriteOutcome::Confirmed { .. } | WriteOutcome::Reconciled { .. }
-        ) {
+        if !record.outcome.is_unresolved() {
+            // A previous attempt may have renamed the file but failed to
+            // flush its directory. A visible receipt alone cannot prove that.
+            sync_parent_dir(&self.journal_path)
+                .map_err(|e| RecoveryReceiptError::Io(e.to_string()))?;
             return Ok((record.clone(), ReplayPolicy::DoNotReplay));
         }
 
@@ -261,21 +292,21 @@ impl WriteReceiptJournal {
             }
         }
         let updated = record.clone();
-        self.save_records(&records)?;
+        self.save_records(records, 0)?;
         Ok((updated, ReplayPolicy::DoNotReplay))
     }
 
     /// Return all unresolved (`InFlight` or `OutcomeUnknown`) records sorted by `intent_id`.
     pub fn inspect_unresolved(&self) -> Result<Vec<WriteReceiptRecord>, RecoveryReceiptError> {
+        match self.journal_dir(false) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(RecoveryReceiptError::Io(e.to_string())),
+        }
         let records = self.load_records()?;
         Ok(records
             .into_values()
-            .filter(|r| {
-                matches!(
-                    r.outcome,
-                    WriteOutcome::InFlight | WriteOutcome::OutcomeUnknown { .. }
-                )
-            })
+            .filter(|r| r.outcome.is_unresolved())
             .collect())
     }
 
@@ -285,16 +316,12 @@ impl WriteReceiptJournal {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
             Err(err) => return Err(RecoveryReceiptError::Io(err.to_string())),
         };
-        if !meta.is_file() {
+        if !meta.is_file() || is_redirect(&meta) {
             return Err(RecoveryReceiptError::Io(
                 "write receipt journal path must be a regular non-symlink file".to_string(),
             ));
         }
-        if meta.len() > MAX_JOURNAL_BYTES {
-            return Err(RecoveryReceiptError::Io(format!(
-                "write receipt journal exceeds {MAX_JOURNAL_BYTES} byte limit"
-            )));
-        }
+        check_journal_size(meta.len())?;
         let bytes =
             fs::read(&self.journal_path).map_err(|e| RecoveryReceiptError::Io(e.to_string()))?;
         let doc: JournalDocument = serde_json::from_slice(&bytes)
@@ -308,24 +335,74 @@ impl WriteReceiptJournal {
         Ok(doc.records)
     }
 
-    fn save_records(
-        &self,
-        records: &BTreeMap<String, WriteReceiptRecord>,
-    ) -> Result<(), RecoveryReceiptError> {
-        let parent = self
-            .journal_path
-            .parent()
-            .ok_or_else(|| RecoveryReceiptError::Io("journal path has no parent".to_string()))?;
-        fs::create_dir_all(parent).map_err(|e| RecoveryReceiptError::Io(e.to_string()))?;
+    fn journal_dir(&self, create: bool) -> std::io::Result<&Path> {
+        use std::io::ErrorKind;
+        let dir = self.journal_path.parent().ok_or(ErrorKind::InvalidInput)?;
+        let sessions = dir.parent().ok_or(ErrorKind::InvalidInput)?;
+        for link in [sessions, dir] {
+            if create {
+                match fs::create_dir(link) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                    Err(e) => {
+                        return Err(std::io::Error::new(
+                            e.kind(),
+                            format!("create receipt directory: {e}"),
+                        ));
+                    }
+                }
+            }
+            let meta = fs::symlink_metadata(link)?;
+            if !meta.is_dir() || is_redirect(&meta) {
+                return Err(std::io::Error::other("invalid receipt journal directory"));
+            }
+            if create {
+                // A previous writer may have stopped between mkdir and the parent sync.
+                sync_parent_dir(link)?;
+            }
+        }
+        Ok(dir)
+    }
+
+    // Lock a stable sibling, not the JSON file that each save replaces. Keep
+    // the handle alive from before load_records through the directory sync.
+    fn lock_for_update(&self) -> Result<fs::File, RecoveryReceiptError> {
+        let io = |e: std::io::Error| RecoveryReceiptError::Io(e.to_string());
+        let parent = self.journal_dir(true).map_err(io)?;
         set_owner_only_dir(parent)?;
 
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        opts.mode(0o600).custom_flags(no_follow(libc::O_NONBLOCK));
+        #[cfg(windows)]
+        opts.custom_flags(LOCK_OPEN_FLAGS);
+        let lock = opts
+            .open(self.journal_path.with_extension("lock"))
+            .map_err(io)?;
+        let meta = lock.metadata().map_err(io)?;
+        if !meta.is_file() || is_redirect(&meta) {
+            return Err(RecoveryReceiptError::Io(
+                "journal lock must be a regular file".to_string(),
+            ));
+        }
+        lock.lock().map_err(io)?;
+        Ok(lock)
+    }
+
+    fn save_records(
+        &self,
+        records: BTreeMap<String, WriteReceiptRecord>,
+        reserved: u64,
+    ) -> Result<(), RecoveryReceiptError> {
         let doc = JournalDocument {
             version: JOURNAL_VERSION,
-            records: records.clone(),
+            records,
         };
         let payload =
             serde_json::to_vec_pretty(&doc).map_err(|e| RecoveryReceiptError::Io(e.to_string()))?;
-        let tmp = parent.join(format!(
+        check_journal_size(payload.len() as u64 + reserved)?;
+        let tmp = self.journal_path.with_file_name(format!(
             ".write_receipts.{}.tmp",
             uuid::Uuid::new_v4().simple()
         ));
@@ -338,25 +415,73 @@ impl WriteReceiptJournal {
     }
 }
 
+fn check_journal_size(bytes: u64) -> Result<(), RecoveryReceiptError> {
+    if bytes > MAX_JOURNAL_BYTES {
+        return Err(RecoveryReceiptError::Io(format!(
+            "write receipt journal exceeds {MAX_JOURNAL_BYTES} byte limit"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn no_follow(flags: i32) -> i32 {
+    flags | libc::O_NOFOLLOW
+}
+
+#[cfg(any(windows, test))]
+fn is_reparse_point(attributes: u32) -> bool {
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+fn is_redirect(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        is_reparse_point(meta.file_attributes())
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
+}
+
+fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut opts = OpenOptions::new();
+    #[cfg(not(windows))]
+    opts.read(true);
+    #[cfg(unix)]
+    opts.custom_flags(no_follow(libc::O_DIRECTORY));
+    #[cfg(windows)]
+    // Directory access and backup semantics, as for the turn checkpoint journal.
+    opts.access_mode(0x0010_0083).custom_flags(0x0220_0000);
+    opts.open(dir)?.sync_all()
+}
+
 fn write_and_rename_temp(tmp: &Path, target: &Path, payload: &[u8]) -> std::io::Result<()> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
+    opts.mode(0o600);
     let mut file = opts.open(tmp)?;
     file.write_all(payload)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(tmp, target)
+    fs::rename(tmp, target)?;
+    sync_parent_dir(target)
 }
 
 #[cfg(unix)]
 fn set_owner_only_dir(dir: &Path) -> Result<(), RecoveryReceiptError> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(no_follow(libc::O_DIRECTORY))
+        .open(dir)
+        .and_then(|file| file.set_permissions(fs::Permissions::from_mode(0o700)))
         .map_err(|e| RecoveryReceiptError::Io(e.to_string()))
 }
 

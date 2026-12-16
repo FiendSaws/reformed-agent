@@ -415,10 +415,12 @@ async fn image_gen_transport_save_and_krea_poll_edges() {
         .to_string()
         .contains("Could not save Codex image"));
 
-    // Closed TCP port for FAL & OpenRouterCompat connect failures.
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let closed_addr = closed.local_addr().unwrap();
-    drop(closed);
+    // Keep the port bound without listening so other tests cannot accept FAL or Krea requests.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket
+        .bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
+        .unwrap();
+    let closed_addr = socket.local_addr().unwrap();
 
     let fal_closed = FalImageGenBackend {
         client: Client::new(),

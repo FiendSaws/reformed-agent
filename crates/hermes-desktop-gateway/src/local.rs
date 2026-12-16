@@ -1172,6 +1172,19 @@ fn exchange(
 #[cfg(unix)]
 struct ReadBy(std::os::unix::net::UnixStream, Instant);
 
+// Darwin can reject socket options after the peer closes with a reply queued.
+// Drain it without risking a blocking read if the timeout was never installed.
+#[cfg(all(unix, any(target_vendor = "apple", test)))]
+fn darwin_read_timeout(
+    stream: &std::os::unix::net::UnixStream,
+    result: std::io::Result<()>,
+) -> std::io::Result<()> {
+    match result {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => stream.set_nonblocking(true),
+        other => other,
+    }
+}
+
 #[cfg(unix)]
 impl Read for ReadBy {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -1181,7 +1194,10 @@ impl Read for ReadBy {
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
             .ok_or(std::io::ErrorKind::TimedOut)?;
-        self.0.set_read_timeout(Some(left))?;
+        let timeout = self.0.set_read_timeout(Some(left));
+        #[cfg(target_vendor = "apple")]
+        let timeout = darwin_read_timeout(&self.0, timeout);
+        timeout?;
         self.0.read(buf)
     }
 }
@@ -1411,6 +1427,43 @@ mod tests {
         assert_eq!(verdict.reason_code, Some("invalid_home"));
         assert!(verdict.detail.is_some_and(|detail| !detail.is_empty()));
         assert!(verdict.endpoint.is_none());
+    }
+
+    #[test]
+    fn only_darwin_einval_switches_to_nonblocking_reads() {
+        use rustix::fs::{fcntl_getfl, OFlags};
+        use std::io::Error;
+        use std::os::unix::net::UnixStream;
+
+        let (client, _owner) = UnixStream::pair().unwrap();
+        let nonblocking = || fcntl_getfl(&client).unwrap().contains(OFlags::NONBLOCK);
+        super::darwin_read_timeout(&client, Ok(())).unwrap();
+        assert!(!nonblocking());
+
+        let denied = Error::from_raw_os_error(libc::EACCES);
+        let error = super::darwin_read_timeout(&client, Err(denied)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+        assert!(!nonblocking());
+
+        let closed = Error::from_raw_os_error(libc::EINVAL);
+        super::darwin_read_timeout(&client, Err(closed)).unwrap();
+        assert!(nonblocking());
+    }
+
+    #[test]
+    fn reads_a_queued_reply_after_the_owner_closes() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+
+        let (client, mut owner) = UnixStream::pair().unwrap();
+        owner.write_all(b"ready\n").unwrap();
+        drop(owner);
+
+        let mut reader = super::ReadBy(client, std::time::Instant::now() + super::CONTROL_TIMEOUT);
+        let mut reply = [0; 6];
+        reader.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"ready\n");
+        assert_eq!(reader.read(&mut [0]).unwrap(), 0);
     }
 
     #[test]
