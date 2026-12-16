@@ -150,7 +150,7 @@ async fn cancel_between_sentences_flushes_pcm_sink_once_without_calling_finish()
     pipeline.cancel();
     assert!(pipeline.is_cancelled());
 
-    tokio::time::timeout(std::time::Duration::from_secs(5), notified)
+    tokio::time::timeout(std::time::Duration::from_millis(500), notified)
         .await
         .expect("idle cancel must flush pcm sink without calling finish");
     assert_eq!(pcm.cancel_calls.load(Ordering::SeqCst), 1);
@@ -221,7 +221,7 @@ async fn cancel_handle_interrupts_active_audio_and_drops_queued_sentences() {
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(500),
         pipeline.feed(TextDelta::chunk(
             "First sentence spoken now. Second queued sentence right here. ",
         )),
@@ -229,7 +229,7 @@ async fn cancel_handle_interrupts_active_audio_and_drops_queued_sentences() {
     .await
     .expect("cancel must interrupt active stream promptly")
     .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+    tokio::time::timeout(std::time::Duration::from_millis(500), cancel_task)
         .await
         .expect("cancel task must complete promptly")
         .unwrap();
@@ -240,7 +240,9 @@ async fn cancel_handle_interrupts_active_audio_and_drops_queued_sentences() {
     assert_eq!(pcm_sink.chunks.lock().unwrap().len(), 1);
     assert_eq!(sentence_sink.snapshot(), ["First sentence spoken now. "]);
 
-    let outcome = pipeline.finish().await.unwrap();
+    let outcome = within_500ms(pipeline.finish(), "cancelled finish")
+        .await
+        .unwrap();
     assert!(outcome.stats.aborted);
     assert_eq!(outcome.stats.sentences_emitted, 1);
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
@@ -275,7 +277,7 @@ async fn cancel_handle_interrupts_pending_backend_open() {
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(500),
         pipeline.feed(TextDelta::chunk(
             "Opening TTS stream now. Second queued sentence. ",
         )),
@@ -283,7 +285,7 @@ async fn cancel_handle_interrupts_pending_backend_open() {
     .await
     .expect("cancel must interrupt pending stream_sentence open")
     .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+    tokio::time::timeout(std::time::Duration::from_millis(500), cancel_task)
         .await
         .expect("cancel task must complete promptly")
         .unwrap();
@@ -291,7 +293,9 @@ async fn cancel_handle_interrupts_pending_backend_open() {
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 0);
     assert!(pcm_sink.chunks.lock().unwrap().is_empty());
-    let outcome = pipeline.finish().await.unwrap();
+    let outcome = within_500ms(pipeline.finish(), "cancelled finish")
+        .await
+        .unwrap();
     assert!(outcome.stats.aborted);
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
 }
@@ -324,13 +328,13 @@ async fn cancel_handle_interrupts_blocked_pcm_sink_on_chunk() {
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(500),
         pipeline.feed(TextDelta::chunk("Interrupt while sink writes audio. ")),
     )
     .await
     .expect("cancel must interrupt blocked on_chunk promptly")
     .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+    tokio::time::timeout(std::time::Duration::from_millis(500), cancel_task)
         .await
         .expect("cancel task must complete promptly")
         .unwrap();
@@ -338,7 +342,9 @@ async fn cancel_handle_interrupts_blocked_pcm_sink_on_chunk() {
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 0);
     assert!(pcm_sink.chunks.lock().unwrap().is_empty());
-    let outcome = pipeline.finish().await.unwrap();
+    let outcome = within_500ms(pipeline.finish(), "cancelled finish")
+        .await
+        .unwrap();
     assert!(outcome.stats.aborted);
     assert_eq!(outcome.stats.pcm_chunks_forwarded, 0);
 }
@@ -373,7 +379,7 @@ async fn cancel_handle_interrupts_pending_on_sentence_end_without_reawaiting() {
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(500),
         pipeline.feed(TextDelta::chunk(
             "Interrupt while playback drains sentence end. ",
         )),
@@ -381,14 +387,16 @@ async fn cancel_handle_interrupts_pending_on_sentence_end_without_reawaiting() {
     .await
     .expect("cancel must interrupt pending on_sentence_end promptly")
     .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(2), cancel_task)
+    tokio::time::timeout(std::time::Duration::from_millis(500), cancel_task)
         .await
         .expect("cancel task must complete promptly")
         .unwrap();
 
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 1);
-    let outcome = pipeline.finish().await.unwrap();
+    let outcome = within_500ms(pipeline.finish(), "cancelled finish")
+        .await
+        .unwrap();
     assert!(outcome.stats.aborted);
     assert_eq!(pcm_sink.cancel_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pcm_sink.sentence_end_calls.load(Ordering::SeqCst), 1);
@@ -416,7 +424,9 @@ async fn cancel_during_on_sentence_skips_backend_open_and_notifies_pcm_sink() {
         ))
         .await
         .unwrap();
-    let outcome = pipeline.finish().await.unwrap();
+    let outcome = within_500ms(pipeline.finish(), "cancelled finish")
+        .await
+        .unwrap();
 
     assert!(outcome.stats.aborted);
     assert_eq!(outcome.stats.sentences_emitted, 1);
