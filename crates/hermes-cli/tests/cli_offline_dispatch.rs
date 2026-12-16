@@ -6,6 +6,116 @@ use std::time::Duration;
 
 use support::isolated_hermes;
 
+async fn run_prune(home: &Path, flags: &[&str]) -> std::process::Output {
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        isolated_hermes(home)
+            .args(["sessions", "prune", "--yes"])
+            .args(flags)
+            .output(),
+    )
+    .await
+    .expect("sessions prune timed out")
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sessions_prune_reports_failed_removals_and_keeps_successes() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let sessions = sandbox.path().join("hermes/sessions");
+    let failed = sessions.join("blocked.json");
+    std::fs::create_dir_all(&failed).unwrap();
+    let removed = sessions.join("removable.json");
+    std::fs::write(&removed, "{}").unwrap();
+
+    let output = run_prune(sandbox.path(), &["--older-than", "0"]).await;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(failed.is_dir());
+    assert!(!removed.exists());
+    assert!(stdout.contains("Pruned: removable"), "{stdout}");
+    assert!(stdout.contains("Pruned 1 session(s)."), "{stdout}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(stderr.contains("Failed to prune 1 session(s)"), "{stderr}");
+    assert!(stderr.contains("blocked"), "{stderr}");
+}
+
+#[tokio::test]
+async fn sessions_prune_honours_positional_and_explicit_age_cutoffs() {
+    use std::fs::{File, FileTimes};
+    use std::time::SystemTime;
+
+    for args in [&["365"][..], &["--older-than", "365"]] {
+        let sandbox = tempfile::tempdir().unwrap();
+        let sessions = sandbox.path().join("hermes/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        for (name, days) in [("keep.json", 120), ("old.json", 400)] {
+            let modified = SystemTime::now() - Duration::from_secs(days * 86_400);
+            File::create(sessions.join(name))
+                .unwrap()
+                .set_times(FileTimes::new().set_modified(modified))
+                .unwrap();
+        }
+
+        let output = run_prune(sandbox.path(), args).await;
+        assert!(output.status.success(), "{output:?}");
+        assert!(!sessions.join("old.json").exists(), "{output:?}");
+        assert!(sessions.join("keep.json").is_file(), "{output:?}");
+    }
+}
+
+#[tokio::test]
+async fn sessions_prune_validates_filters_without_a_sessions_directory() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let invalid = run_prune(sandbox.path(), &["--source", " "]).await;
+    assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("cannot be blank"));
+    let empty = run_prune(sandbox.path(), &[]).await;
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("No sessions directory."));
+}
+
+#[tokio::test]
+async fn sessions_prune_rejects_invalid_filters_before_removing_files() {
+    let mut failures = Vec::new();
+    for args in [
+        &["--source", "  "][..],
+        &["--source", "cron", "bad-days"],
+        &["--older-than", "18446744073709551615"],
+        &["--older-than", "125000000000000"],
+        &["365", "--older-than", "0"],
+        &["--name", "0", "365"],
+        &["--id", "other", "--older-than", "0"],
+        &["--session-id", "other", "--older-than", "0"],
+    ] {
+        let sandbox = tempfile::tempdir().unwrap();
+        let sessions = sandbox.path().join("hermes/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let kept = sessions.join("keep.json");
+        std::fs::write(&kept, r#"{"source":"cron"}"#).unwrap();
+        let output = run_prune(sandbox.path(), args).await;
+        if !kept.is_file() || output.status.code() != Some(1) || output.stderr.is_empty() {
+            failures.push(format!("{args:?} {output:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
+async fn sessions_prune_accepts_a_trimmed_source_without_an_age_limit() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let sessions = sandbox.path().join("hermes/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let kept = sessions.join("keep.json");
+    let removed = sessions.join("cron.json");
+    std::fs::write(&kept, r#"{"source":"cli"}"#).unwrap();
+    std::fs::write(&removed, r#"{"source":"cron"}"#).unwrap();
+    let output = run_prune(sandbox.path(), &["--source", " Cron "]).await;
+    assert!(output.status.success(), "{output:?}");
+    assert!(!removed.exists());
+    assert!(kept.is_file());
+}
+
 #[tokio::test]
 async fn isolated_child_resolves_the_machine_policy_location() {
     let sandbox = tempfile::tempdir().unwrap();

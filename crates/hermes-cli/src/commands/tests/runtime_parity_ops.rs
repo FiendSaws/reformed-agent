@@ -1521,11 +1521,21 @@ async fn cli_sessions_delete_removes_the_sessions_desktop_prompts() {
 
 #[test]
 fn cli_sessions_prune_uses_90_day_default_and_source_all_ages() {
-    assert_eq!(prune_cutoff_for_sessions(None, None, None), Some(90));
-    assert_eq!(prune_cutoff_for_sessions(Some("cron"), None, None), None);
     assert_eq!(
-        prune_cutoff_for_sessions(Some("cron"), Some(30), None),
+        prune_cutoff_for_sessions(None, None, None, None).unwrap(),
+        Some(90)
+    );
+    assert_eq!(
+        prune_cutoff_for_sessions(Some("cron"), None, None, None).unwrap(),
+        None
+    );
+    assert_eq!(
+        prune_cutoff_for_sessions(Some("cron"), Some(30), None, None).unwrap(),
         Some(30)
+    );
+    assert_eq!(
+        prune_cutoff_for_sessions(None, None, None, Some("60")).unwrap(),
+        Some(60)
     );
 }
 

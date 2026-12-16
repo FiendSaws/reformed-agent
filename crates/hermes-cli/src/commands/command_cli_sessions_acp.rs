@@ -836,11 +836,26 @@ fn prompt_session_confirmation(prompt: &str, yes: bool) -> bool {
 
 fn prune_cutoff_for_sessions(
     source: Option<&str>,
-    older_than: Option<u64>,
+    mut older_than: Option<u64>,
+    positional_days: Option<&str>,
     legacy_days: Option<&str>,
-) -> Option<u64> {
-    let explicit = older_than.or_else(|| legacy_days.and_then(|value| value.parse::<u64>().ok()));
-    explicit.or_else(|| source.is_none().then_some(90))
+) -> Result<Option<u64>, hermes_core::AgentError> {
+    if source.is_some_and(|value| value.trim().is_empty()) {
+        return Err(hermes_core::AgentError::Config(
+            "The session source cannot be blank.".into(),
+        ));
+    }
+    for value in [positional_days, legacy_days].into_iter().flatten() {
+        if older_than.is_some() {
+            return Err(hermes_core::AgentError::Config(
+                "Specify the session age only once.".into(),
+            ));
+        }
+        older_than = Some(value.parse().map_err(|_| {
+            hermes_core::AgentError::Config("Expected a non-negative number of days.".into())
+        })?);
+    }
+    Ok(older_than.or_else(|| source.is_none().then_some(90)))
 }
 
 fn prune_session_snapshot_candidates(
@@ -849,9 +864,13 @@ fn prune_session_snapshot_candidates(
     older_than_days: Option<u64>,
 ) -> Result<Vec<SessionSnapshotEntry>, hermes_core::AgentError> {
     let source = source.map(str::trim).filter(|value| !value.is_empty());
-    let cutoff = older_than_days.and_then(|days| {
-        SystemTime::now().checked_sub(Duration::from_secs(days.saturating_mul(86_400)))
-    });
+    let cutoff = older_than_days
+        .map(|days| {
+            days.checked_mul(86_400)
+                .and_then(|seconds| SystemTime::now().checked_sub(Duration::from_secs(seconds)))
+                .ok_or_else(|| hermes_core::AgentError::Config("Session age is too large.".into()))
+        })
+        .transpose()?;
     let candidates = list_session_snapshot_entries(sessions_dir)?
         .into_iter()
         .filter(|entry| {
@@ -1128,14 +1147,23 @@ pub async fn handle_cli_sessions(
             println!("  Directory:      {}", sessions_dir.display());
         }
         "prune" => {
-            if !sessions_dir.exists() {
+            if id.is_some() || session_id.is_some() {
+                return Err(hermes_core::AgentError::Config(
+                    "Prune does not accept a session ID. Use sessions delete for one session.".into(),
+                ));
+            }
+            let max_age_days = prune_cutoff_for_sessions(
+                source.as_deref(),
+                older_than,
+                session.as_deref(),
+                name.as_deref(),
+            )?;
+            let candidates =
+                prune_session_snapshot_candidates(&sessions_dir, source.as_deref(), max_age_days)?;
+            if candidates.is_empty() && !sessions_dir.exists() {
                 println!("No sessions directory.");
                 return Ok(());
             }
-            let max_age_days =
-                prune_cutoff_for_sessions(source.as_deref(), older_than, name.as_deref());
-            let candidates =
-                prune_session_snapshot_candidates(&sessions_dir, source.as_deref(), max_age_days)?;
             println!("{}", render_prune_preview(&candidates));
             if candidates.is_empty() {
                 return Ok(());
@@ -1144,14 +1172,27 @@ pub async fn handle_cli_sessions(
                 println!("Cancelled.");
                 return Ok(());
             }
-            let mut pruned = 0u32;
+            let total = candidates.len();
+            let mut pruned = 0usize;
+            let mut first_failure = None;
             for entry in candidates {
-                if tokio::fs::remove_file(&entry.path).await.is_ok() {
-                    println!("  Pruned: {}", entry.id);
-                    pruned += 1;
+                match tokio::fs::remove_file(&entry.path).await {
+                    Ok(()) => {
+                        println!("  Pruned: {}", entry.id);
+                        pruned += 1;
+                    }
+                    Err(error) => {
+                        first_failure.get_or_insert((entry.id, error));
+                    }
                 }
             }
-            println!("Pruned {} session(s).", pruned);
+            println!("Pruned {pruned} session(s).");
+            if let Some((id, error)) = first_failure {
+                return Err(hermes_core::AgentError::Io(format!(
+                    "Failed to prune {} session(s). First failure for {id:?}: {error}",
+                    total - pruned
+                )));
+            }
         }
         "optimize" => {
             let persistence = SessionPersistence::new(hermes_config::hermes_home());
