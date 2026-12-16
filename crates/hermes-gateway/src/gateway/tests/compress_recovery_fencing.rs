@@ -1,5 +1,5 @@
 use super::compress_fencing::{
-    chat_msg, seed_long_history, setup_fencing_gateway, FencingPauseHook,
+    chat_msg, seed_long_history, setup_fencing_gateway, wait_for_fence, FencingPauseHook,
 };
 use super::*;
 use crate::reply_recovery::{self, PendingReply};
@@ -242,7 +242,7 @@ async fn stale_generation_compress_refusals_stay_silent_after_reset() {
             gw_c.route_message(&chat_msg("chat1", "/compress", true))
                 .await
         });
-        pause.entered.notified().await;
+        wait_for_fence("/compress did not reach the hook", pause.entered.notified()).await;
         sessions.reset_session(&key).await;
         pause.resume.notify_one();
         compress.await.unwrap().unwrap();

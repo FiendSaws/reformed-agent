@@ -1,5 +1,5 @@
 use super::compress_fencing::{
-    chat_msg, latest_user_text, sent_for, setup_fencing_gateway, FencingPauseHook,
+    chat_msg, latest_user_text, sent_for, setup_fencing_gateway, wait_for_fence, FencingPauseHook,
 };
 use super::*;
 use hermes_tools::gateway_approval::{self, GatewayApprovalBinding, Resolution};
@@ -188,9 +188,12 @@ async fn approve_cancelled_before_agent_turn_revokes_unused_grant_both_paths() {
             gw_a.route_message(&chat_msg(&chat_owned, "/approve", true))
                 .await
         });
-        while !gw.busy_sessions.read().await.is_active(&key) {
-            tokio::task::yield_now().await;
-        }
+        wait_for_fence("/approve did not claim the turn", async {
+            while !gw.busy_sessions.read().await.is_active(&key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
         let busy_hold = if hold_busy {
             Some(gw.busy_sessions.read().await)
         } else {
@@ -200,9 +203,12 @@ async fn approve_cancelled_before_agent_turn_revokes_unused_grant_both_paths() {
         assert!(approve.await.is_err());
         drop(busy_hold);
         drop(rt_hold);
-        while gw.busy_sessions.read().await.is_active(&key) {
-            tokio::task::yield_now().await;
-        }
+        wait_for_fence("aborted /approve did not release the turn", async {
+            while gw.busy_sessions.read().await.is_active(&key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
         let cmd = "echo revoke-grant";
         assert!(gateway_approval::authorise(
             &approval_binding(&key, "user1"),
@@ -263,7 +269,11 @@ async fn reset_invalidation_stops_reserved_replay_at_claim_boundary() {
         gw_d.route_message(&chat_msg("inv-claim", "fresh", true))
             .await
     });
-    pause.entered.notified().await;
+    wait_for_fence(
+        "queued /learn did not reach the hook",
+        pause.entered.notified(),
+    )
+    .await;
     gw.route_message(&chat_msg("inv-claim", "/reset", true))
         .await
         .unwrap();
@@ -389,6 +399,19 @@ async fn stale_origin_generation_replay_drops_silently() {
     assert_eq!(*calls.lock().unwrap(), ["fresh-gen"]);
 }
 
+async fn wait_for_reset(sessions: &SessionManager, key: &str, old: SessionGeneration) {
+    wait_for_fence("/reset did not invalidate the old generation", async {
+        while sessions
+            .with_current_generation(key, Some(old.clone()), || ())
+            .await
+            .is_some()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn aborted_reset_still_invalidates_queued_busy_state() {
     let (gw, sessions, _) = setup_fencing_gateway("queue").await;
@@ -408,19 +431,16 @@ async fn aborted_reset_still_invalidates_queued_busy_state() {
         gw_r.route_message(&chat_msg("reset-abort", "/reset", true))
             .await
     });
-    while sessions
-        .with_current_generation(&key, Some(pre_reset_gen.clone()), || ())
-        .await
-        .is_some()
-    {
-        tokio::task::yield_now().await;
-    }
+    wait_for_reset(&sessions, &key, pre_reset_gen).await;
     reset.abort();
     assert!(reset.await.is_err());
     drop(busy_read);
-    while gw.busy_sessions.read().await.pending_len(&key) > 0 {
-        tokio::task::yield_now().await;
-    }
+    wait_for_fence("aborted /reset did not clear the queue", async {
+        while gw.busy_sessions.read().await.pending_len(&key) > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -440,13 +460,7 @@ async fn reset_invalidation_preserves_replacement_generation_queued_before_clean
     let gw_r = gw.clone();
     let reset =
         tokio::spawn(async move { gw_r.route_message(&chat_msg(chat, "/reset", true)).await });
-    while sessions
-        .with_current_generation(&key, Some(pre_gen.clone()), || ())
-        .await
-        .is_some()
-    {
-        tokio::task::yield_now().await;
-    }
+    wait_for_reset(&sessions, &key, pre_gen).await;
     let post_gen = admit().await.unwrap().generation;
     busy_hold.queue_message_for_generation(&key, q_ev("post-reset"), post_gen);
     drop(busy_hold);

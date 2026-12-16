@@ -1,6 +1,15 @@
 use super::*;
 use tokio::sync::Notify;
 
+pub(super) async fn wait_for_fence<T>(
+    step: &str,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .expect(step)
+}
+
 pub(super) async fn setup_fencing_gateway(
     mode: &str,
 ) -> (
@@ -236,9 +245,12 @@ async fn competing_compress_waits_turn_never_queues_and_revalidates_after_reset(
         .await
         .try_claim_compress(&key)
         .unwrap();
-    gw.route_message(&chat_msg("chat1", "/compress", true))
-        .await
-        .unwrap();
+    wait_for_fence(
+        "a second /compress should return without waiting for the first",
+        gw.route_message(&chat_msg("chat1", "/compress", true)),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         sent_for(&sent, "chat1"),
         [COMPRESS_BUSY_OR_RECOVERY_REFUSAL]
