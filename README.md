@@ -245,6 +245,11 @@ outcome. Check the gateway with `reformed gateway status` and stop it with
 
 ### Upgrading an existing install
 
+**Upgrade before pruning sessions.** In v0.25.1, `reformed sessions prune`
+can delete snapshots newer than the age you specify. Install
+[v0.25.2](./docs/releases/v0.25.2.md) or later and check `reformed --version`
+before using the command.
+
 Before installing the renamed distribution, stop any running gateway with your
 current installation's `gateway stop` command. If it has a macOS launchd
 service, run that installation's `gateway uninstall` command too. The v0.22.0

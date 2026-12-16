@@ -1,6 +1,6 @@
 # Reformed Agent quickstart
 
-[Reformed Agent v0.25.1](https://github.com/yungSNAT/reformed-agent/releases/tag/v0.25.1)
+[Reformed Agent v0.25.2](https://github.com/yungSNAT/reformed-agent/releases/tag/v0.25.2)
 installs the `reformed` command. You can check the version and the selected
 profile before signing in.
 
@@ -23,10 +23,10 @@ Run in Bash on Linux (`x86_64`, `aarch64`, `armv7` hard float, `i686` or
 `riscv64`) or macOS (`x86_64` or `aarch64`).
 
 ```bash
-curl -fsSL https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.1/install.sh -o install.sh &&
+curl -fsSL https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.2/install.sh -o install.sh &&
   printf '%s  install.sh\n' 259fbe31f9182272e7ff1015bb098dec2be0a073d000c216ed93d8ef5cd37f4d |
   if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi &&
-  bash install.sh v0.25.1 --skip-setup --dir "$HOME/.local/bin" &&
+  bash install.sh v0.25.2 --skip-setup --dir "$HOME/.local/bin" &&
   export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -37,12 +37,12 @@ Run in PowerShell 7 on `x86_64`, `aarch64` or `i686`.
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    Invoke-WebRequest 'https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.1/install.ps1' -OutFile install.ps1
+    Invoke-WebRequest 'https://github.com/yungSNAT/reformed-agent/releases/download/v0.25.2/install.ps1' -OutFile install.ps1
     if ((Get-FileHash .\install.ps1 -Algorithm SHA256).Hash -ne 'abf65787cb3cc51e4a6b42689a01096f361046bbc4fa0fd860fc77677cbec0e3') {
         throw 'Installer checksum mismatch'
     }
     $bin = Join-Path $env:LOCALAPPDATA 'Programs\ReformedAgent'
-    .\install.ps1 -Version v0.25.1 -InstallDir $bin -SkipSetup -NoModifyPath
+    .\install.ps1 -Version v0.25.2 -InstallDir $bin -SkipSetup -NoModifyPath
     if (-not $?) { throw 'Installation failed' }
     $env:Path = "$bin;$env:Path"
 }
@@ -52,7 +52,7 @@ Run in PowerShell 7 on `x86_64`, `aarch64` or `i686`.
 
 See [Homebrew and other packages](./README.md#prebuilt-binaries) or
 [build from source](./README.md#from-source). These instructions follow the
-current release or source tree. Use the installers above for v0.25.1.
+current release or source tree. Use the installers above for v0.25.2.
 
 ## Check the version and profile
 
@@ -63,7 +63,7 @@ reformed --version
 reformed config path
 ```
 
-Stop if the first result is not `Reformed Agent 0.25.1`.
+Stop if the first result is not `Reformed Agent 0.25.2`.
 Check the folder in the second result before
 you run setup or start a session. With no home override, the CLI uses
 `~/.reformed-agent` for a fresh install. If only `~/.hermes-agent-ultra`
