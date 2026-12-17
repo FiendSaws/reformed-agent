@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn snapshot_pruning_excludes_only_the_first_database_open() {
+    let home = tempfile::tempdir().unwrap();
+    let store = SessionPersistence::new(home.path());
+    let prune = store.lock_snapshots(true).unwrap();
+    let error = store.ensure_db().unwrap_err();
+    assert!(
+        error.to_string().contains("snapshots are in use"),
+        "{error}"
+    );
+    assert!(!store.db_path().exists());
+    drop(prune);
+
+    let interactive = store.lock_snapshots(false).unwrap();
+    store.ensure_db().unwrap();
+    assert!(store.lock_snapshots(true).is_err());
+    drop(interactive);
+
+    // SQLite coordinates existing database access during file cleanup.
+    let _prune = store.lock_snapshots(true).unwrap();
+    store.ensure_db().unwrap();
+}
+
+#[test]
 fn deleting_empty_sessions_keeps_unrecognised_snapshots_and_nonempty_transcripts() {
     let home = tempfile::tempdir().unwrap();
     let sessions = home.path().join("sessions");

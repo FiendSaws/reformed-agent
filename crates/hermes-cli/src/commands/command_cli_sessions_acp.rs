@@ -21,7 +21,8 @@ pub struct CliSessionsOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SessionSnapshotEntry {
     id: String,
-    linked_ids: Vec<String>,
+    linked_ids: Option<Vec<String>>,
+    content_hash: Option<[u8; 32]>,
     path: PathBuf,
     modified: SystemTime,
     source: Option<String>,
@@ -77,19 +78,24 @@ fn list_session_snapshot_entries(
         let modified = std::fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
-        let snapshot = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        let contents = std::fs::read(&path).ok();
+        let snapshot = contents
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
             .unwrap_or_default();
-        // A named save or a rename can leave the original ID inside the snapshot.
-        let linked_ids = ["/session_info/session_id", "/session_id", "/id"]
-            .into_iter()
-            .filter_map(|key| snapshot.pointer(key)?.as_str())
-            .map(|value| value.trim().to_owned())
-            .collect();
+        // An unreadable named copy has unknown links. An object with no IDs
+        // is a valid legacy snapshot that can be checked by filename alone.
+        let linked_ids = snapshot.as_object().and_then(|_| {
+            ["/session_info/session_id", "/session_id", "/id"]
+                .into_iter()
+                .filter_map(|key| snapshot.pointer(key))
+                .map(|id| id.as_str().map(|s| s.trim().to_owned()))
+                .collect()
+        });
         entries.push(SessionSnapshotEntry {
             id,
             linked_ids,
+            content_hash: contents.map(|bytes| Sha256::digest(bytes).into()),
             source: session_snapshot_source(&snapshot),
             path,
             modified,
@@ -898,45 +904,67 @@ fn prune_session_snapshot_candidates(
     Ok(candidates)
 }
 
-fn prune_ended_snapshots(
-    home: &Path,
-    candidates: Vec<SessionSnapshotEntry>,
-) -> Result<Vec<SessionSnapshotEntry>, AgentError> {
-    // The interactive lock names the process, not the session. A snapshot
-    // can exist before its first database write.
+fn prune_status_error(error: rusqlite::Error) -> AgentError {
+    AgentError::Io(format!("Cannot check session status: {error}"))
+}
+
+fn snapshot_in_use(
+    db: &rusqlite::Connection,
+    entry: &SessionSnapshotEntry,
+) -> Result<bool, AgentError> {
+    let ids = entry.linked_ids.as_ref().ok_or_else(|| {
+        AgentError::Io(format!(
+            "Cannot verify session IDs in {}",
+            entry.path.display()
+        ))
+    })?;
+    let mut active = db
+        .prepare_cached(
+            "SELECT 1 FROM sessions WHERE id = ?1 AND NULLIF(TRIM(ended_at), '') IS NULL",
+        )
+        .map_err(prune_status_error)?;
+    for id in std::iter::once(&entry.id).chain(ids) {
+        if active.exists([id]).map_err(prune_status_error)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn check_interactive_session(home: &Path) -> Result<(), AgentError> {
+    // Older interactive clients publish a PID but no session ID.
     if home.join(INTERACTIVE_SESSION_LOCK_FILE).try_exists()? {
         return Err(AgentError::Config(
             "Close the interactive session before pruning snapshots.".into(),
         ));
     }
+    Ok(())
+}
+
+fn prune_ended_snapshots(
+    home: &Path,
+    candidates: Vec<SessionSnapshotEntry>,
+) -> Result<Vec<SessionSnapshotEntry>, AgentError> {
+    check_interactive_session(home)?;
     let store = SessionPersistence::new(home);
     if !store.db_path().try_exists()? {
         return Ok(candidates);
     }
 
-    // Keep the file-only age and source rules. A tracked session needs an
-    // end marker. Check the whole selection before removing anything.
-    let check = || -> rusqlite::Result<_> {
-        let mut db = rusqlite::Connection::open_with_flags(
-            store.db_path(),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
-        let read = db.transaction()?;
-        let mut active = read.prepare(
-            "SELECT 1 FROM sessions WHERE id = ?1 AND NULLIF(TRIM(ended_at), '') IS NULL",
-        )?;
-        let mut eligible = Vec::new();
-        'snapshot: for entry in candidates {
-            for id in std::iter::once(&entry.id).chain(&entry.linked_ids) {
-                if active.exists([id])? {
-                    continue 'snapshot;
-                }
-            }
+    // Validate the full selection before asking or deleting anything.
+    let mut db = rusqlite::Connection::open_with_flags(
+        store.db_path(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(prune_status_error)?;
+    let read = db.transaction().map_err(prune_status_error)?;
+    let mut eligible = Vec::new();
+    for entry in candidates {
+        if !snapshot_in_use(&read, &entry)? {
             eligible.push(entry);
         }
-        Ok(eligible)
-    };
-    check().map_err(|error| AgentError::Io(format!("Cannot check session status: {error}")))
+    }
+    Ok(eligible)
 }
 
 fn confirmed_prune_selection(
@@ -970,6 +998,82 @@ fn confirmed_prune_selection(
         }
     }
     Ok(candidates)
+}
+
+fn prune_selected_snapshots(
+    home: &Path,
+    candidates: Vec<SessionSnapshotEntry>,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), AgentError> {
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let store = SessionPersistence::new(home);
+    let _snapshots = store.lock_snapshots(true)?;
+    let mut db = store
+        .db_path()
+        .try_exists()?
+        .then(|| {
+            rusqlite::Connection::open_with_flags(
+                store.db_path(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            )
+        })
+        .transpose()
+        .map_err(prune_status_error)?;
+    if let Some(conn) = &db {
+        // A busy writer may be resuming the session. Do not wait per file.
+        conn.busy_timeout(Duration::ZERO)
+            .map_err(prune_status_error)?;
+    }
+    // Hold the writer slot from the last status check through removal, never
+    // across the prompt, terminal output or the next snapshot.
+    let mut remove_ended = |entry: &SessionSnapshotEntry| -> Result<(), AgentError> {
+        let writer = db
+            .as_mut()
+            .map(|db| db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))
+            .transpose()
+            .map_err(prune_status_error)?;
+        if let Some(conn) = writer.as_ref() {
+            if snapshot_in_use(conn, entry)? {
+                return Err(AgentError::Io("The session is active.".into()));
+            }
+        } else if store.db_path().try_exists()? {
+            return Err(AgentError::Io("A session database appeared.".into()));
+        }
+        check_interactive_session(home)?;
+        // A named copy can change its embedded session ID without changing
+        // its length or timestamp. Only unlink the bytes we checked.
+        let current = Sha256::digest(std::fs::read(&entry.path)?);
+        if entry.content_hash != Some(current.into())
+            || std::fs::metadata(&entry.path)?.modified()? != entry.modified
+        {
+            return Err(AgentError::Io("The snapshot changed.".into()));
+        }
+        remove(&entry.path).map_err(AgentError::from)
+    };
+    let total = candidates.len();
+    let mut pruned = 0usize;
+    let mut first_failure = None;
+    for entry in candidates {
+        match remove_ended(&entry) {
+            Ok(()) => {
+                println!("  Pruned: {}", entry.id);
+                pruned += 1;
+            }
+            Err(error) => {
+                first_failure.get_or_insert((entry.id, error));
+            }
+        }
+    }
+    println!("Pruned {pruned} session(s).");
+    if let Some((id, error)) = first_failure {
+        return Err(AgentError::Io(format!(
+            "Failed to prune {} session(s). First failure for {id:?}: {error}",
+            total - pruned
+        )));
+    }
+    Ok(())
 }
 
 fn session_time_epoch_seconds(time: SystemTime) -> u64 {
@@ -1257,30 +1361,7 @@ pub async fn handle_cli_sessions(
                 max_age_days,
                 (!yes).then_some(|| prompt_session_confirmation("Prune matching sessions?", false)),
             )?;
-            if candidates.is_empty() {
-                return Ok(());
-            }
-            let total = candidates.len();
-            let mut pruned = 0usize;
-            let mut first_failure = None;
-            for entry in candidates {
-                match tokio::fs::remove_file(&entry.path).await {
-                    Ok(()) => {
-                        println!("  Pruned: {}", entry.id);
-                        pruned += 1;
-                    }
-                    Err(error) => {
-                        first_failure.get_or_insert((entry.id, error));
-                    }
-                }
-            }
-            println!("Pruned {pruned} session(s).");
-            if let Some((id, error)) = first_failure {
-                return Err(hermes_core::AgentError::Io(format!(
-                    "Failed to prune {} session(s). First failure for {id:?}: {error}",
-                    total - pruned
-                )));
-            }
+            prune_selected_snapshots(&home, candidates, |path| std::fs::remove_file(path))?;
         }
         "optimize" => {
             let persistence = SessionPersistence::new(hermes_config::hermes_home());

@@ -275,9 +275,16 @@ impl Drop for InteractiveSessionLockGuard {
     }
 }
 
+fn hold_interactive_snapshots(cli: &Cli) -> Result<std::fs::File, AgentError> {
+    let home = hermes_state_root(cli);
+    std::fs::create_dir_all(&home)?;
+    SessionPersistence::new(home).lock_snapshots(false)
+}
+
 /// Run the interactive REPL (default command).
 async fn run_interactive(cli: Cli) -> Result<(), AgentError> {
     require_interactive_tty()?;
+    let _snapshots = hold_interactive_snapshots(&cli)?;
     let _session_lock = InteractiveSessionLockGuard::acquire(&cli)?;
     let app = App::new(cli).await?;
     hermes_cli::tui::run(app).await
@@ -311,6 +318,7 @@ struct ResumeSessionPayload {
 
 async fn run_resume(cli: Cli, requested_session_id: Option<String>) -> Result<(), AgentError> {
     require_interactive_tty()?;
+    let _snapshots = hold_interactive_snapshots(&cli)?;
     let _session_lock = InteractiveSessionLockGuard::acquire(&cli)?;
     let requested = requested_session_id.as_deref();
     let payload = match load_resume_payload(&cli, requested) {
@@ -922,6 +930,23 @@ mod interactive_resume_cov_tests {
         let mut cli = <Cli as clap::Parser>::try_parse_from(["reformed"]).unwrap();
         cli.config_dir = Some(dir.to_str().unwrap().to_string());
         cli
+    }
+
+    #[test]
+    fn parallel_interactive_sessions_exclude_snapshot_pruning() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("profile");
+        let cli = cli_with_dir(&home);
+        let store = SessionPersistence::new(&home);
+        let first = hold_interactive_snapshots(&cli).unwrap();
+        let second = hold_interactive_snapshots(&cli).unwrap();
+        drop(first);
+        assert!(store.lock_snapshots(true).is_err());
+        drop(second);
+        let prune = store.lock_snapshots(true).unwrap();
+        assert!(hold_interactive_snapshots(&cli).is_err());
+        drop(prune);
+        assert!(hold_interactive_snapshots(&cli).is_ok());
     }
 
     #[test]
