@@ -1519,19 +1519,8 @@ async fn cli_sessions_delete_removes_the_sessions_desktop_prompts() {
     assert_eq!(left, ["keep me"]);
 }
 
-#[tokio::test]
-async fn cli_sessions_prune_distinguishes_invalid_options_from_partial_removal() {
-    let _guard = test_env_lock::lock_async().await;
-    let tmp = tempdir().unwrap();
-    let _home_guard = TempHomeGuard::new(tmp.path());
-    assert_eq!(hermes_config::hermes_home(), tmp.path());
-    let sessions = tmp.path().join("sessions");
-    std::fs::create_dir_all(sessions.join("blocked.json")).unwrap();
-    std::fs::create_dir_all(sessions.join("busy.json")).unwrap();
-    let removable = sessions.join("removable.json");
-    std::fs::write(&removable, "{}").unwrap();
-
-    let prune = || CliSessionsOptions {
+fn prune_options() -> CliSessionsOptions {
+    CliSessionsOptions {
         action: Some("prune".into()),
         session: None,
         id: None,
@@ -1544,41 +1533,55 @@ async fn cli_sessions_prune_distinguishes_invalid_options_from_partial_removal()
         yes: true,
         source: None,
         older_than: Some(0),
-    };
-    let mut only = prune();
+    }
+}
+
+#[tokio::test]
+async fn cli_sessions_prune_distinguishes_invalid_options_from_partial_removal() {
+    let _guard = test_env_lock::lock_async().await;
+    let tmp = tempdir().unwrap();
+    let _home_guard = TempHomeGuard::new(tmp.path());
+    assert_eq!(hermes_config::hermes_home(), tmp.path());
+    let sessions = tmp.path().join("sessions");
+    std::fs::create_dir_all(sessions.join("blocked.json")).unwrap();
+    std::fs::create_dir_all(sessions.join("busy.json")).unwrap();
+    let removable = sessions.join("removable.json");
+    std::fs::write(&removable, "{}").unwrap();
+
+    let mut only = prune_options();
     only.only = Some("user-prompts".into());
-    let mut format = prune();
+    let mut format = prune_options();
     format.format = Some("json".into());
-    let mut output = prune();
+    let mut output = prune_options();
     output.output = Some("export.md".into());
-    let mut redact = prune();
+    let mut redact = prune_options();
     redact.redact = true;
     for options in [only, format, output, redact] {
         let error = handle_cli_sessions(options).await.unwrap_err();
         assert!(error.to_string().contains("export options"), "{error}");
     }
 
-    let mut by_id = prune();
+    let mut by_id = prune_options();
     by_id.id = Some("removable".into());
-    let mut by_session_id = prune();
+    let mut by_session_id = prune_options();
     by_session_id.session_id = Some("removable".into());
     for options in [by_id, by_session_id] {
         let error = handle_cli_sessions(options).await.unwrap_err();
         assert!(error.to_string().contains("session ID"), "{error}");
     }
-    let mut blank = prune();
+    let mut blank = prune_options();
     blank.source = Some("  ".into());
     let error = handle_cli_sessions(blank).await.unwrap_err();
     assert!(error.to_string().contains("cannot be blank"), "{error}");
     for days in [u64::MAX, 125_000_000_000_000] {
-        let mut excessive = prune();
+        let mut excessive = prune_options();
         excessive.older_than = Some(days);
         let error = handle_cli_sessions(excessive).await.unwrap_err();
         assert!(error.to_string().contains("age is too large"), "{error}");
     }
     assert!(removable.is_file());
 
-    let error = handle_cli_sessions(prune()).await.unwrap_err();
+    let error = handle_cli_sessions(prune_options()).await.unwrap_err();
     assert!(!removable.exists());
     assert!(
         error.to_string().contains("Failed to prune 2 session(s)"),
@@ -1592,6 +1595,96 @@ fn cli_sessions_prune_rejects_duplicate_and_invalid_days() {
     assert!(prune_cutoff_for_sessions(None, None, Some("365"), Some("0")).is_err());
     assert!(prune_cutoff_for_sessions(Some("cron"), None, Some("never"), None).is_err());
     assert!(prune_cutoff_for_sessions(None, None, None, Some("no")).is_err());
+}
+
+#[tokio::test]
+async fn cli_sessions_prune_protects_live_snapshots_and_named_copies() {
+    let _guard = test_env_lock::lock_async().await;
+    let tmp = tempdir().unwrap();
+    let _home_guard = TempHomeGuard::new(tmp.path());
+    assert_eq!(hermes_config::hermes_home(), tmp.path());
+    let sessions = tmp.path().join("sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    for (id, json) in [
+        ("live", "{}"),
+        ("blank", "{}"),
+        ("saved", r#"{"session_info":{"session_id":"live"}}"#),
+        ("alias", r#"{"session_id":"live"}"#),
+        ("renamed", r#"{"id":"live"}"#),
+        ("ended", "{}"),
+        ("file-only", "{}"),
+    ] {
+        std::fs::write(sessions.join(format!("{id}.json")), json).unwrap();
+    }
+    let prune = || CliSessionsOptions {
+        session: Some("0".into()),
+        older_than: None,
+        ..prune_options()
+    };
+    let db = tmp.path().join("sessions.db");
+    let lock = tmp.path().join("interactive.session.lock");
+    std::fs::write(&lock, std::process::id().to_string()).unwrap();
+    let error = handle_cli_sessions(prune()).await.unwrap_err();
+    assert!(error.to_string().contains("interactive"), "{error}");
+    assert!(!db.exists());
+    std::fs::remove_file(lock).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let error = handle_cli_sessions(prune()).await.unwrap_err();
+    assert!(error.to_string().contains("session status"), "{error}");
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 7);
+    conn.execute_batch(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, ended_at TEXT);
+         INSERT INTO sessions VALUES ('live', NULL), ('blank', ' '), ('ended', '2026-01-01');",
+    )
+    .unwrap();
+
+    handle_cli_sessions(prune()).await.unwrap();
+    for id in ["live", "blank", "saved", "alias", "renamed"] {
+        assert!(sessions.join(format!("{id}.json")).is_file(), "{id}");
+    }
+    assert!(!sessions.join("ended.json").exists());
+    assert!(!sessions.join("file-only.json").exists());
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 5);
+    assert!(
+        confirmed_prune_selection(tmp.path(), None, Some(0), Some(|| panic!("no matches")))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn cli_sessions_prune_rechecks_the_preview_after_confirmation() {
+    let tmp = tempdir().unwrap();
+    let sessions = tmp.path().join("sessions");
+    let preview =
+        |ask: fn() -> bool| confirmed_prune_selection(tmp.path(), None, Some(0), Some(ask));
+    assert!(preview(|| true).unwrap().is_empty());
+    std::fs::create_dir(&sessions).unwrap();
+    let snapshot = sessions.join("old.json");
+    std::fs::write(&snapshot, "{}").unwrap();
+    assert!(preview(|| false).unwrap().is_empty());
+    assert_eq!(preview(|| true).unwrap().len(), 1);
+    let error = confirmed_prune_selection(
+        tmp.path(),
+        None,
+        Some(0),
+        Some(|| {
+            rusqlite::Connection::open(tmp.path().join("sessions.db"))
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE sessions (id TEXT PRIMARY KEY, ended_at TEXT);
+                     INSERT INTO sessions VALUES ('old', NULL);",
+                )
+                .unwrap();
+            true
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("changed during confirmation"),
+        "{error}"
+    );
+    assert!(snapshot.is_file());
 }
 
 #[test]

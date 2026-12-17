@@ -148,6 +148,7 @@ fn export_read_reports_io_and_parse_failures_separately() {
     let root = tempfile::tempdir().unwrap();
     let entry = SessionSnapshotEntry {
         id: "broken".into(),
+        linked_ids: Vec::new(),
         path: root.path().join("broken.json"),
         modified: SystemTime::UNIX_EPOCH,
         source: None,

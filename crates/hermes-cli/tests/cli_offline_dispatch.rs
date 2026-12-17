@@ -41,6 +41,45 @@ async fn sessions_prune_reports_failed_removals_and_keeps_successes() {
 }
 
 #[tokio::test]
+async fn sessions_prune_only_offers_ended_sessions_for_confirmation() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let home = sandbox.path().join("hermes");
+    let sessions = home.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    for id in ["live", "ended"] {
+        std::fs::write(sessions.join(format!("{id}.json")), "{}").unwrap();
+    }
+    rusqlite::Connection::open(home.join("sessions.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, ended_at TEXT);
+             INSERT INTO sessions VALUES ('live', NULL), ('ended', '2026-01-01');",
+        )
+        .unwrap();
+
+    let preview = tokio::time::timeout(
+        Duration::from_secs(20),
+        isolated_hermes(sandbox.path())
+            .args(["sessions", "prune", "0"])
+            .stdin(std::process::Stdio::null())
+            .output(),
+    )
+    .await
+    .expect("prune preview timed out")
+    .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let stdout = String::from_utf8_lossy(&preview.stdout);
+    assert!(stdout.contains("1 session(s) match"), "{stdout}");
+    assert!(stdout.contains("Cancelled."), "{stdout}");
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 2);
+
+    let confirmed = run_prune(sandbox.path(), &["0"]).await;
+    assert!(confirmed.status.success(), "{confirmed:?}");
+    assert!(sessions.join("live.json").is_file());
+    assert!(!sessions.join("ended.json").exists());
+}
+
+#[tokio::test]
 async fn sessions_prune_honours_positional_and_explicit_age_cutoffs() {
     use std::fs::{File, FileTimes};
     use std::time::SystemTime;

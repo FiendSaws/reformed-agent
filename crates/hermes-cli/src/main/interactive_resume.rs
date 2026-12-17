@@ -1,4 +1,4 @@
-const INTERACTIVE_SESSION_LOCK_FILE: &str = "interactive.session.lock";
+use hermes_cli::commands::INTERACTIVE_SESSION_LOCK_FILE;
 const INTERACTIVE_SESSION_LOCK_BYPASS_ENV: &str = "HERMES_ALLOW_PARALLEL_INTERACTIVE";
 
 fn interactive_tty_error_message() -> &'static str {
