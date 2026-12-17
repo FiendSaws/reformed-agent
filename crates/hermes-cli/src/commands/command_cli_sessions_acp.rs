@@ -1,6 +1,8 @@
 const CLI_SESSIONS_ACTIONS: &str =
     "list, export, delete, prune, optimize, repair, stats, rename, browse";
 
+pub const INTERACTIVE_SESSION_LOCK_FILE: &str = "interactive.session.lock";
+
 pub struct CliSessionsOptions {
     pub action: Option<String>,
     pub session: Option<String>,
@@ -16,9 +18,10 @@ pub struct CliSessionsOptions {
     pub older_than: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SessionSnapshotEntry {
     id: String,
+    linked_ids: Vec<String>,
     path: PathBuf,
     modified: SystemTime,
     source: Option<String>,
@@ -36,9 +39,7 @@ fn session_subject(session: Option<String>, id: Option<String>) -> Option<String
         .filter(|value| !value.is_empty())
 }
 
-fn read_session_snapshot_source(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+fn session_snapshot_source(value: &serde_json::Value) -> Option<String> {
     value
         .get("source")
         .or_else(|| value.pointer("/session_info/source"))
@@ -76,9 +77,20 @@ fn list_session_snapshot_entries(
         let modified = std::fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
+        let snapshot = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .unwrap_or_default();
+        // A named save or a rename can leave the original ID inside the snapshot.
+        let linked_ids = ["/session_info/session_id", "/session_id", "/id"]
+            .into_iter()
+            .filter_map(|key| snapshot.pointer(key)?.as_str())
+            .map(|value| value.trim().to_owned())
+            .collect();
         entries.push(SessionSnapshotEntry {
             id,
-            source: read_session_snapshot_source(&path),
+            linked_ids,
+            source: session_snapshot_source(&snapshot),
             path,
             modified,
         });
@@ -886,6 +898,80 @@ fn prune_session_snapshot_candidates(
     Ok(candidates)
 }
 
+fn prune_ended_snapshots(
+    home: &Path,
+    candidates: Vec<SessionSnapshotEntry>,
+) -> Result<Vec<SessionSnapshotEntry>, AgentError> {
+    // The interactive lock names the process, not the session. A snapshot
+    // can exist before its first database write.
+    if home.join(INTERACTIVE_SESSION_LOCK_FILE).try_exists()? {
+        return Err(AgentError::Config(
+            "Close the interactive session before pruning snapshots.".into(),
+        ));
+    }
+    let store = SessionPersistence::new(home);
+    if !store.db_path().try_exists()? {
+        return Ok(candidates);
+    }
+
+    // Keep the file-only age and source rules. A tracked session needs an
+    // end marker. Check the whole selection before removing anything.
+    let check = || -> rusqlite::Result<_> {
+        let mut db = rusqlite::Connection::open_with_flags(
+            store.db_path(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let read = db.transaction()?;
+        let mut active = read.prepare(
+            "SELECT 1 FROM sessions WHERE id = ?1 AND NULLIF(TRIM(ended_at), '') IS NULL",
+        )?;
+        let mut eligible = Vec::new();
+        'snapshot: for entry in candidates {
+            for id in std::iter::once(&entry.id).chain(&entry.linked_ids) {
+                if active.exists([id])? {
+                    continue 'snapshot;
+                }
+            }
+            eligible.push(entry);
+        }
+        Ok(eligible)
+    };
+    check().map_err(|error| AgentError::Io(format!("Cannot check session status: {error}")))
+}
+
+fn confirmed_prune_selection(
+    home: &Path,
+    source: Option<&str>,
+    days: Option<u64>,
+    confirm: Option<impl FnOnce() -> bool>,
+) -> Result<Vec<SessionSnapshotEntry>, AgentError> {
+    let sessions_dir = home.join("sessions");
+    let select = || {
+        let matches = prune_session_snapshot_candidates(&sessions_dir, source, days)?;
+        let mut eligible = prune_ended_snapshots(home, matches)?;
+        eligible.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        Ok::<_, AgentError>(eligible)
+    };
+    let candidates = select()?;
+    if candidates.is_empty() && !sessions_dir.exists() {
+        println!("No sessions directory.");
+        return Ok(candidates);
+    }
+    println!("{}", render_prune_preview(&candidates));
+    if let Some(ask) = confirm.filter(|_| !candidates.is_empty()) {
+        if !ask() {
+            println!("Cancelled.");
+            return Ok(Vec::new());
+        }
+        if select()? != candidates {
+            return Err(AgentError::Io(
+                "Sessions changed during confirmation. Review the selection again.".into(),
+            ));
+        }
+    }
+    Ok(candidates)
+}
+
 fn session_time_epoch_seconds(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
@@ -928,7 +1014,8 @@ fn default_sessions_action(stdin_is_terminal: bool, stdout_is_terminal: bool) ->
 pub async fn handle_cli_sessions(
     options: CliSessionsOptions,
 ) -> Result<(), hermes_core::AgentError> {
-    let sessions_dir = hermes_config::hermes_home().join("sessions");
+    let home = hermes_config::hermes_home();
+    let sessions_dir = home.join("sessions");
     let CliSessionsOptions {
         action,
         session,
@@ -1149,7 +1236,8 @@ pub async fn handle_cli_sessions(
         "prune" => {
             if id.is_some() || session_id.is_some() {
                 return Err(hermes_core::AgentError::Config(
-                    "Prune does not accept a session ID. Use sessions delete for one session.".into(),
+                    "Prune does not accept a session ID. Use sessions delete for one session."
+                        .into(),
                 ));
             }
             if only.is_some() || format.is_some() || output.is_some() || redact {
@@ -1163,18 +1251,13 @@ pub async fn handle_cli_sessions(
                 session.as_deref(),
                 name.as_deref(),
             )?;
-            let candidates =
-                prune_session_snapshot_candidates(&sessions_dir, source.as_deref(), max_age_days)?;
-            if candidates.is_empty() && !sessions_dir.exists() {
-                println!("No sessions directory.");
-                return Ok(());
-            }
-            println!("{}", render_prune_preview(&candidates));
+            let candidates = confirmed_prune_selection(
+                &home,
+                source.as_deref(),
+                max_age_days,
+                (!yes).then_some(|| prompt_session_confirmation("Prune matching sessions?", false)),
+            )?;
             if candidates.is_empty() {
-                return Ok(());
-            }
-            if !prompt_session_confirmation("Prune matching sessions?", yes) {
-                println!("Cancelled.");
                 return Ok(());
             }
             let total = candidates.len();
