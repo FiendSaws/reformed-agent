@@ -1355,13 +1355,19 @@ pub async fn handle_cli_sessions(
                 session.as_deref(),
                 name.as_deref(),
             )?;
-            let candidates = confirmed_prune_selection(
-                &home,
-                source.as_deref(),
-                max_age_days,
-                (!yes).then_some(|| prompt_session_confirmation("Prune matching sessions?", false)),
-            )?;
-            prune_selected_snapshots(&home, candidates, |path| std::fs::remove_file(path))?;
+            tokio::task::spawn_blocking(move || {
+                let candidates = confirmed_prune_selection(
+                    &home,
+                    source.as_deref(),
+                    max_age_days,
+                    (!yes).then_some(|| {
+                        prompt_session_confirmation("Prune matching sessions?", false)
+                    }),
+                )?;
+                prune_selected_snapshots(&home, candidates, |path| std::fs::remove_file(path))
+            })
+            .await
+            .map_err(std::io::Error::other)??;
         }
         "optimize" => {
             let persistence = SessionPersistence::new(hermes_config::hermes_home());
