@@ -143,6 +143,15 @@ static DEFAULT_CONTEXT_LENGTHS: &[(&str, u64)] = &[
     ("glm5.3-flash", 1_048_576),
     ("deepseek41-flash", 1_048_576),
     ("qwen3.6-27b", 262_144),
+    // bf16.ai's uncensored models and smart routers (1M context window).
+    // Full ids, so the shorter `deepseek`, `qwen`, `glm` and `kimi` family rows do not win.
+    ("deepseek/deepseek-v4.1-flash-uncensored", 1_048_576),
+    ("deepseek/deepseek-v4.1-flash-uncensored-fast", 1_048_576),
+    ("qwen/qwen4-35b-a3b-uncensored", 1_048_576),
+    ("zai-org/glm-5.3-flash-uncensored", 1_048_576),
+    ("zai-org/glm-5.3-uncensored", 1_048_576),
+    ("moonshotai/kimi-k3.1-pro-uncensored", 1_048_576),
+    ("bf16/auto", 1_048_576),
 ];
 
 // ---------------------------------------------------------------------------
@@ -669,6 +678,7 @@ pub fn infer_provider_from_url(base_url: &str) -> Option<&'static str> {
         ("api.inference.wandb.ai", "coreweave"),
         ("api.together.ai", "together"),
         ("api.reka.ai", "reka"),
+        ("api.bf16.ai", "bf16"),
     ];
 
     for (pattern, provider) in mappings {
@@ -831,6 +841,24 @@ mod tests {
             ("qwen3.6-27b", 262_144),
         ] {
             assert_eq!(get_model_context_length(model), context, "{model}");
+        }
+    }
+
+    #[test]
+    fn bf16_models_take_their_own_context_lengths() {
+        for model in [
+            "deepseek/deepseek-v4.1-flash-uncensored",
+            "deepseek/deepseek-v4.1-flash-uncensored-fast",
+            "qwen/qwen4-35b-a3b-uncensored",
+            "zai-org/glm-5.3-flash-uncensored",
+            "zai-org/glm-5.3-uncensored",
+            "moonshotai/kimi-k3.1-pro-uncensored",
+            "bf16/auto",
+            "bf16/auto:fast",
+            "bf16/auto:coding",
+            "bf16/auto:reasoning",
+        ] {
+            assert_eq!(get_model_context_length(model), 1_048_576, "{model}");
         }
     }
 
@@ -1088,6 +1116,7 @@ mod tests {
             ("https://api.inference.wandb.ai/v1", "coreweave"),
             ("https://api.together.ai/v1", "together"),
             ("https://api.reka.ai/v1", "reka"),
+            ("https://api.bf16.ai/v1", "bf16"),
         ] {
             assert_eq!(infer_provider_from_url(url), Some(provider), "{url}");
         }

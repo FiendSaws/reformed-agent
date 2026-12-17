@@ -1495,6 +1495,7 @@
             ("coreweave", "CoreWeave Inference", "COREWEAVE_API_KEY", "https://api.inference.wandb.ai/v1"),
             ("together", "Together AI", "TOGETHER_API_KEY", "https://api.together.ai/v1"),
             ("reka", "Reka", "REKA_API_KEY", "https://api.reka.ai/v1"),
+            ("bf16", "bf16.ai", "BF16_API_KEY", "https://api.bf16.ai/v1"),
         ];
         for (provider, display, key_var, base_url) in cases {
             assert_eq!(setup_provider_display(provider), display);
@@ -1509,9 +1510,15 @@
         assert_eq!(provider_env_var("solar"), Some("UPSTAGE_API_KEY"));
         assert_eq!(provider_env_var("togetherai"), Some("TOGETHER_API_KEY"));
         assert_eq!(provider_env_var("reka-ai"), Some("REKA_API_KEY"));
+        assert_eq!(provider_env_var("bf16.ai"), Some("BF16_API_KEY"));
+        assert_eq!(provider_env_var("bf16-ai"), Some("BF16_API_KEY"));
         assert_eq!(
             secret_provider_aliases("together-ai"),
             vec!["together", "together-ai", "togetherai"]
+        );
+        assert_eq!(
+            secret_provider_aliases("bf16.ai"),
+            vec!["bf16", "bf16.ai", "bf16-ai"]
         );
         assert_eq!(provider_env_var("fw"), Some("FIREWORKS_API_KEY"));
         assert_eq!(
@@ -1535,6 +1542,10 @@
             Some(("together:deepseek-ai/DeepSeek-V4.1-Flash", "Together AI"))
         );
         assert_eq!(offered("reka"), Some(("reka:qwen3.8-27b", "Reka")));
+        assert_eq!(
+            offered("bf16"),
+            Some(("bf16:deepseek/deepseek-v4.1-flash-uncensored", "bf16.ai"))
+        );
         assert_eq!(setup_provider_display("fixture-unknown"), "Provider");
         assert!(setup_provider_env_keys("fixture-unknown").is_empty());
         assert_eq!(setup_provider_default_base_url("fixture-unknown"), None);
@@ -1572,6 +1583,7 @@
             ("COREWEAVE_API_KEY", "coreweave"),
             ("TOGETHER_API_KEY", "together"),
             ("REKA_API_KEY", "reka"),
+            ("BF16_API_KEY", "bf16"),
         ];
         let manager = AuthManager::new(
             FileTokenStore::new(secret_vault_path_for_cli(&cli))
@@ -1612,6 +1624,7 @@
                 Some("vault-coreweave-key".to_string()),
                 Some("vault-together-key".to_string()),
                 Some("vault-reka-key".to_string()),
+                Some("vault-bf16-key".to_string()),
             ]
         );
     }

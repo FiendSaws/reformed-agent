@@ -496,6 +496,25 @@ These OpenAI-compatible providers are built in. They have not yet been tested ag
 - **Together AI** lists only chat models.
 - **Reka** lists only models that can run an agent: tool support and at least 64,000 tokens of context. Reasoning effort is sent as a top-level `reasoning_effort`; turning reasoning off sends `none`, and `ultra` sends `max`. A model whose listing declares no reasoning levels is sent no reasoning effort.
 
+### bf16.ai
+
+Uncensored open-weight models and smart routers via [bf16.ai](https://bf16.ai/docs) — OpenAI-compatible API, 1M context windows, tool calling, and API key authentication (`--provider bf16`, aliases `bf16.ai`, `bf16-ai`).
+
+```bash
+# bf16.ai
+hermes chat --provider bf16 --model deepseek/deepseek-v4.1-flash-uncensored
+# Requires: BF16_API_KEY in ~/.hermes/.env
+```
+
+Or set it permanently in `config.yaml`:
+```yaml
+model:
+  provider: "bf16"
+  default: "deepseek/deepseek-v4.1-flash-uncensored"
+```
+
+The base URL can be overridden with `BF16_BASE_URL` (default: `https://api.bf16.ai/v1`). Built-in curated models include `deepseek/deepseek-v4.1-flash-uncensored`, `deepseek/deepseek-v4.1-flash-uncensored-fast`, `qwen/qwen4-35b-a3b-uncensored`, `zai-org/glm-5.3-flash-uncensored`, `zai-org/glm-5.3-uncensored`, `moonshotai/kimi-k3.1-pro-uncensored`, and smart routing aliases (`bf16/auto`, `bf16/auto:fast`, `bf16/auto:coding`, `bf16/auto:reasoning`).
+
 ### GMI Cloud
 
 Open and reasoning models via [GMI Cloud](https://www.gmicloud.ai/) — OpenAI-compatible API, API key authentication.

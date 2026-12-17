@@ -27,6 +27,7 @@ pub const KNOWN_PROVIDERS: &[&str] = &[
     "alibaba-coding-plan",
     "arcee",
     "azure-foundry",
+    "bf16",
     "coreweave",
     "deepinfra",
     "fireworks",
@@ -113,6 +114,7 @@ pub const PROVIDER_ALIASES: &[(&str, &[&str])] = &[
     ("upstage", &["solar"]),
     ("together", &["together-ai", "togetherai"]),
     ("reka", &["reka-ai"]),
+    ("bf16", &["bf16.ai", "bf16-ai"]),
 ];
 
 /// The canonical id of a lowercase alias listed in `PROVIDER_ALIASES`.
@@ -252,6 +254,7 @@ pub fn provider_api_key_env_vars(configured: &str, canonical: &str) -> &'static 
         "coreweave" => &["COREWEAVE_API_KEY"],
         "together" => &["TOGETHER_API_KEY"],
         "reka" => &["REKA_API_KEY"],
+        "bf16" => &["BF16_API_KEY"],
         "deepseek" => &["DEEPSEEK_API_KEY"],
         "huggingface" => &["HF_TOKEN"],
         "gmi" => &["GMI_API_KEY"],
@@ -321,6 +324,9 @@ mod tests {
             ("togetherai", "together", "TOGETHER_API_KEY"),
             ("reka", "reka", "REKA_API_KEY"),
             ("reka-ai", "reka", "REKA_API_KEY"),
+            ("bf16", "bf16", "BF16_API_KEY"),
+            ("bf16.ai", "bf16", "BF16_API_KEY"),
+            ("bf16-ai", "bf16", "BF16_API_KEY"),
         ] {
             assert_eq!(canonical_provider_id(configured), canonical, "{configured}");
             assert_eq!(
@@ -331,7 +337,7 @@ mod tests {
             assert!(known_providers().contains(&canonical), "{canonical}");
         }
         // Their pickers list each provider's own catalogue, not models.dev's.
-        for provider in ["coreweave", "togetherai", "reka"] {
+        for provider in ["coreweave", "togetherai", "reka", "bf16.ai"] {
             let capability = provider_capability_for(provider).expect("capability");
             assert!(!capability.models_dev_merged, "{provider}");
         }
@@ -339,6 +345,7 @@ mod tests {
             provider_capability_for("togetherai").unwrap().id,
             "together"
         );
+        assert_eq!(provider_capability_for("bf16.ai").unwrap().id, "bf16");
     }
 
     #[test]

@@ -132,9 +132,9 @@ SOFTWARE.
 Model provider plugins
 ----------------------
 
-Reformed Agent's CoreWeave Inference, Together AI and Reka providers port the
-behaviour of these Hermes Agent provider plugins to Rust; no plugin code is
-redistributed:
+Reformed Agent's CoreWeave Inference, Together AI, Reka and bf16.ai providers
+port the behaviour of these Hermes Agent provider plugins to Rust; no plugin
+code is redistributed:
 
 - serverless-inference-for-hermes
   (https://github.com/coreweave/serverless-inference-for-hermes), commit
@@ -144,6 +144,8 @@ redistributed:
   Devos.
 - reka-hermes (https://github.com/reka-ai/reka-hermes), commit
   e3410cb9dfe6dabe7a5c12eb67c7ca2f0cc488f8. Copyright (c) 2026 Reka AI, Inc.
+- bf16-hermes-plugin (https://github.com/BF16-AI/bf16-hermes-plugin), commit
+  f59e9e2061635370e31f767e42b766ad39e211e2. Copyright (c) 2026 BF16 AI.
 
 Each is released under the MIT License, whose terms, as published in those
 repositories, follow:

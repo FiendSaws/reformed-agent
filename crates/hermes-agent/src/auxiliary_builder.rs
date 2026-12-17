@@ -59,6 +59,7 @@ mod default_base_urls {
     pub const COREWEAVE: &str = crate::provider_profiles::COREWEAVE_BASE_URL;
     pub const TOGETHER: &str = crate::provider_profiles::TOGETHER_BASE_URL;
     pub const REKA: &str = crate::provider_profiles::REKA_BASE_URL;
+    pub const BF16: &str = crate::provider_profiles::BF16_BASE_URL;
     pub const TENCENT_TOKENHUB: &str = "https://tokenhub.tencentmaas.com/v1";
 }
 
@@ -536,6 +537,7 @@ fn provider_api_key_from_env(label: &str) -> Option<String> {
         "coreweave" => &["COREWEAVE_API_KEY"],
         "together" => &["TOGETHER_API_KEY"],
         "reka" => &["REKA_API_KEY"],
+        "bf16" => &["BF16_API_KEY"],
         "arcee" => &["ARCEEAI_API_KEY", "ARCEE_API_KEY"],
         "ollama-cloud" => &["OLLAMA_API_KEY"],
         _ => &[],
@@ -574,6 +576,7 @@ fn default_base_url(label: &str) -> Option<&'static str> {
         "coreweave" => Some(default_base_urls::COREWEAVE),
         "together" => Some(default_base_urls::TOGETHER),
         "reka" => Some(default_base_urls::REKA),
+        "bf16" => Some(default_base_urls::BF16),
         _ => None,
     }
 }
@@ -751,6 +754,9 @@ mod tests {
             ("togetherai", "together", "https://api.together.ai/v1"),
             ("reka", "reka", "https://api.reka.ai/v1"),
             ("reka-ai", "reka", "https://api.reka.ai/v1"),
+            ("bf16", "bf16", "https://api.bf16.ai/v1"),
+            ("bf16.ai", "bf16", "https://api.bf16.ai/v1"),
+            ("bf16-ai", "bf16", "https://api.bf16.ai/v1"),
         ] {
             assert_eq!(canonical_provider_label(provider), label, "{provider}");
             assert_eq!(default_base_url(label), Some(base_url), "{label}");
@@ -766,6 +772,7 @@ mod tests {
             ("coreweave", "COREWEAVE_API_KEY"),
             ("together", "TOGETHER_API_KEY"),
             ("reka", "REKA_API_KEY"),
+            ("bf16", "BF16_API_KEY"),
         ];
         let read = {
             let _lock = crate::agent_loop::tests::env_test_lock();
@@ -830,6 +837,7 @@ mod tests {
         "COREWEAVE_API_KEY",
         "TOGETHER_API_KEY",
         "REKA_API_KEY",
+        "BF16_API_KEY",
         "DEEPSEEK_API_KEY",
         "DASHSCOPE_API_KEY",
         "GITHUB_COPILOT_TOKEN",

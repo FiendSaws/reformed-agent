@@ -186,6 +186,11 @@ fn openai_compatible_catalog_endpoint(provider: &str) -> Option<CatalogEndpoint>
             "https://api.reka.ai/v1",
             &["REKA_API_KEY"],
         ),
+        "bf16" => (
+            Some("BF16_BASE_URL"),
+            "https://api.bf16.ai/v1",
+            &["BF16_API_KEY"],
+        ),
         "xiaomi" => (
             Some("XIAOMI_BASE_URL"),
             "https://api.xiaomimimo.com/v1",
@@ -234,7 +239,7 @@ fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, Stri
 /// query, keep model ids exactly as listed, and Together's carries its
 /// plugin's User-Agent.
 fn is_catalogue_plugin_provider(provider: &str) -> bool {
-    matches!(provider, "coreweave" | "together" | "reka")
+    matches!(provider, "coreweave" | "together" | "reka" | "bf16")
 }
 
 fn openai_compatible_models_url(provider: &str, base_url: &str) -> String {

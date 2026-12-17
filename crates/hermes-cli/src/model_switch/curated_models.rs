@@ -155,6 +155,22 @@ const CURATED_PROVIDER_MODELS: &[(&str, &[&str])] = &[
     // Upstream's CoreWeave plugin bundles no models: the picker lists the
     // account's live catalogue only.
     ("coreweave", &[]),
+    // Upstream bf16.ai provider plugin's fallback models (1M context, 131K output).
+    (
+        "bf16",
+        &[
+            "deepseek/deepseek-v4.1-flash-uncensored",
+            "deepseek/deepseek-v4.1-flash-uncensored-fast",
+            "qwen/qwen4-35b-a3b-uncensored",
+            "zai-org/glm-5.3-flash-uncensored",
+            "zai-org/glm-5.3-uncensored",
+            "moonshotai/kimi-k3.1-pro-uncensored",
+            "bf16/auto",
+            "bf16/auto:fast",
+            "bf16/auto:coding",
+            "bf16/auto:reasoning",
+        ],
+    ),
     ("cohere", &["command-a", "command-r7b"]),
     (
         "perplexity",

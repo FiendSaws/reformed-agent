@@ -223,25 +223,29 @@ fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
         "TOGETHER_BASE_URL",
         "REKA_API_KEY",
         "REKA_BASE_URL",
+        "BF16_API_KEY",
+        "BF16_BASE_URL",
     ];
     let previous: Vec<_> = names.iter().map(|name| std::env::var(name).ok()).collect();
     for name in names {
         remove_env(name);
     }
-    let missing: Vec<_> = ["coreweave", "together", "reka"]
+    let missing: Vec<_> = ["coreweave", "together", "reka", "bf16"]
         .map(openai_compatible_catalog_credentials)
         .into();
 
     set_env("COREWEAVE_API_KEY", " cw-token ");
     set_env("TOGETHER_API_KEY", "tg-token");
     set_env("REKA_API_KEY", "rk-token");
-    let defaults: Vec<_> = ["coreweave", "together", "reka"]
+    set_env("BF16_API_KEY", "bf16-token");
+    let defaults: Vec<_> = ["coreweave", "together", "reka", "bf16"]
         .map(openai_compatible_catalog_credentials)
         .into();
 
     set_env("TOGETHER_BASE_URL", " https://1.1.1.1/v1 ");
     set_env("REKA_BASE_URL", "https://[2606:4700:4700::1111]/v1");
-    let overrides: Vec<_> = ["together", "reka"]
+    set_env("BF16_BASE_URL", " https://1.0.0.1/v1 ");
+    let overrides: Vec<_> = ["together", "reka", "bf16"]
         .map(openai_compatible_catalog_credentials)
         .into();
 
@@ -255,10 +259,12 @@ fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
     ] {
         set_env("TOGETHER_BASE_URL", bad_url);
         set_env("REKA_BASE_URL", bad_url);
+        set_env("BF16_BASE_URL", bad_url);
         rejected.push((
             bad_url,
             openai_compatible_catalog_credentials("together"),
             openai_compatible_catalog_credentials("reka"),
+            openai_compatible_catalog_credentials("bf16"),
         ));
     }
 
@@ -266,7 +272,7 @@ fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
         restore_env(name, value);
     }
 
-    assert_eq!(missing, [None, None, None]);
+    assert_eq!(missing, [None, None, None, None]);
     let pair = |url: &str, token: &str| Some((url.to_string(), token.to_string()));
     assert_eq!(
         defaults,
@@ -274,6 +280,7 @@ fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
             pair("https://api.inference.wandb.ai/v1", "cw-token"),
             pair("https://api.together.ai/v1", "tg-token"),
             pair("https://api.reka.ai/v1", "rk-token"),
+            pair("https://api.bf16.ai/v1", "bf16-token"),
         ]
     );
     assert_eq!(
@@ -281,11 +288,13 @@ fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
         [
             pair("https://1.1.1.1/v1", "tg-token"),
             pair("https://[2606:4700:4700::1111]/v1", "rk-token"),
+            pair("https://1.0.0.1/v1", "bf16-token"),
         ]
     );
-    for (bad_url, together, reka) in rejected {
+    for (bad_url, together, reka, bf16) in rejected {
         assert_eq!(together, None, "together must reject {bad_url}");
         assert_eq!(reka, None, "reka must reject {bad_url}");
+        assert_eq!(bf16, None, "bf16 must reject {bad_url}");
     }
 }
 
@@ -317,8 +326,9 @@ fn together_catalog_keeps_only_chat_models() {
     let bare = payload["data"].clone();
     assert_eq!(catalog_model_ids("together", &bare), together);
     assert_eq!(catalog_model_ids("together", &json!({"data": false})).len(), 0);
-    // CoreWeave keeps every row, exactly.
+    // CoreWeave and bf16.ai keep every row, exactly.
     assert_eq!(catalog_model_ids("coreweave", &payload).len(), 9);
+    assert_eq!(catalog_model_ids("bf16", &payload).len(), 9);
     // Other providers trim and fold case.
     assert_eq!(
         catalog_model_ids("gmi", &bare),
@@ -342,7 +352,7 @@ fn catalogue_plugin_requests_send_no_query_and_togethers_user_agent() {
             .build()
             .expect("request")
     };
-    for provider in ["coreweave", "together", "reka"] {
+    for provider in ["coreweave", "together", "reka", "bf16"] {
         assert_eq!(
             request(provider, None).url().as_str(),
             "https://fixture.example/v1/models",
@@ -364,6 +374,7 @@ fn catalogue_plugin_requests_send_no_query_and_togethers_user_agent() {
         Some("HermesAgent (hermes-together-provider)")
     );
     assert_eq!(header("reka", None, "User-Agent"), None);
+    assert_eq!(header("bf16", None, "User-Agent"), None);
     assert_eq!(
         header("reka", Some(" rk-key "), "Authorization").as_deref(),
         Some("Bearer rk-key")

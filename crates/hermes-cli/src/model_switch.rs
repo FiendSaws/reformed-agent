@@ -180,6 +180,7 @@ pub fn provider_picker_description(provider: &str) -> &'static str {
             "coreweave" => "CoreWeave Inference (OpenAI-compatible serverless inference)",
             "together" => "Together AI (Chat models on Together AI)",
             "reka" => "Reka (OpenAI-compatible API for open-weight models)",
+            "bf16" => "bf16.ai (Uncensored open-weight models, 1M context)",
             "gmi" => "GMI Cloud (Multi-model direct API)",
             "kilocode" => "Kilo Code (Kilo Gateway API)",
             "opencode-zen" => "OpenCode Zen (Curated models, pay-as-you-go)",
@@ -1681,8 +1682,14 @@ mod tests {
             "COREWEAVE_API_KEY",
             "TOGETHER_API_KEY",
             "REKA_API_KEY",
+            "BF16_API_KEY",
         ]);
-        for key in ["COREWEAVE_API_KEY", "TOGETHER_API_KEY", "REKA_API_KEY"] {
+        for key in [
+            "COREWEAVE_API_KEY",
+            "TOGETHER_API_KEY",
+            "REKA_API_KEY",
+            "BF16_API_KEY",
+        ] {
             std::env::remove_var(key);
         }
 
@@ -1703,6 +1710,21 @@ mod tests {
                 "glm5.3-flash",
                 "deepseek41-flash",
                 "qwen3.6-27b"
+            ]
+        );
+        assert_eq!(
+            provider_model_ids("bf16.ai").await,
+            [
+                "deepseek/deepseek-v4.1-flash-uncensored",
+                "deepseek/deepseek-v4.1-flash-uncensored-fast",
+                "qwen/qwen4-35b-a3b-uncensored",
+                "zai-org/glm-5.3-flash-uncensored",
+                "zai-org/glm-5.3-uncensored",
+                "moonshotai/kimi-k3.1-pro-uncensored",
+                "bf16/auto",
+                "bf16/auto:fast",
+                "bf16/auto:coding",
+                "bf16/auto:reasoning",
             ]
         );
         // CoreWeave bundles no models: nothing to offer until a listing succeeds.
@@ -1730,6 +1752,10 @@ mod tests {
             crate::model_switch::merge_provider_live_models("together", live(), &["bundled"]),
             ["listed", "bundled"]
         );
+        assert_eq!(
+            crate::model_switch::merge_provider_live_models("bf16", live(), &["bundled"]),
+            ["listed", "bundled"]
+        );
 
         for (provider, description) in [
             (
@@ -1740,6 +1766,10 @@ mod tests {
             (
                 "reka",
                 "Reka (OpenAI-compatible API for open-weight models)",
+            ),
+            (
+                "bf16",
+                "bf16.ai (Uncensored open-weight models, 1M context)",
             ),
         ] {
             assert_eq!(provider_picker_description(provider), description);

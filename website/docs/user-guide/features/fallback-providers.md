@@ -64,6 +64,7 @@ Both `provider` and `model` are **required**. If either is missing, the fallback
 | CoreWeave Inference (not live-tested) | `coreweave` | `COREWEAVE_API_KEY` |
 | Together AI (not live-tested) | `together` (aliases `together-ai`, `togetherai`) | `TOGETHER_API_KEY` (optional: `TOGETHER_BASE_URL`) |
 | Reka (not live-tested) | `reka` (alias `reka-ai`) | `REKA_API_KEY` (optional: `REKA_BASE_URL`) |
+| bf16.ai | `bf16` (aliases `bf16.ai`, `bf16-ai`) | `BF16_API_KEY` (optional: `BF16_BASE_URL`) |
 | StepFun | `stepfun` | `STEPFUN_API_KEY` (optional: `STEPFUN_BASE_URL`) |
 | Ollama Cloud | `ollama-cloud` | `OLLAMA_API_KEY` |
 | Google Gemini (OAuth) | `google-gemini-cli` | `hermes model` (Google OAuth; optional: `HERMES_GEMINI_PROJECT_ID`) |

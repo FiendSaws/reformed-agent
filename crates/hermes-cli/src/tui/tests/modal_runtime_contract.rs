@@ -543,6 +543,9 @@ fn tui_state_and_run_loop_helpers_cover_remaining_branches() {
             ("together", Some("together")),
             ("TogetherAI", Some("together")),
             ("reka-ai", Some("reka")),
+            ("bf16", Some("bf16")),
+            ("bf16.ai", Some("bf16")),
+            ("BF16-AI", Some("bf16")),
             ("unknown-xyz", None),
         ] {
             assert_eq!(model_command_provider(arg).as_deref(), provider, "{arg}");

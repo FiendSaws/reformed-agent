@@ -383,6 +383,8 @@ fn apply_env_overrides_bridges_catalogue_plugin_provider_env_vars() {
         ("TOGETHER_BASE_URL", "https://together.example/v1"),
         ("REKA_API_KEY", "reka-token"),
         ("REKA_BASE_URL", "https://reka.example/v1"),
+        ("BF16_API_KEY", "bf16-token"),
+        ("BF16_BASE_URL", "https://bf16.example/v1"),
     ];
     unsafe {
         for (name, value) in vars {
@@ -415,6 +417,11 @@ fn apply_env_overrides_bridges_catalogue_plugin_provider_env_vars() {
     assert_eq!(
         provider("reka").base_url.as_deref(),
         Some("https://reka.example/v1")
+    );
+    assert_eq!(provider("bf16").api_key.as_deref(), Some("bf16-token"));
+    assert_eq!(
+        provider("bf16").base_url.as_deref(),
+        Some("https://bf16.example/v1")
     );
 }
 

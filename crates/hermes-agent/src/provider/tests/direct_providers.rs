@@ -223,6 +223,8 @@ fn gmi_and_xai_requests_carry_upstreams_user_agents() {
     assert_eq!(user_agent("deepinfra"), None);
     assert_eq!(user_agent("coreweave"), None);
     assert_eq!(user_agent("reka"), None);
+    assert_eq!(user_agent("bf16"), None);
+    assert_eq!(user_agent("bf16.ai"), None);
 }
 
 #[test]
@@ -340,7 +342,7 @@ fn reka_sends_a_top_level_effort_only_for_hermes_levels() {
 #[test]
 fn coreweave_and_together_pass_reasoning_through_unchanged() {
     let extra = serde_json::json!({"reasoning_effort": "high"});
-    for profile in ["coreweave", "together"] {
+    for profile in ["coreweave", "together", "bf16", "bf16.ai", "bf16-ai"] {
         let sent = direct_provider_body(profile, "m", Some(&extra));
         assert_eq!(sent["reasoning_effort"], "high", "{profile}");
     }

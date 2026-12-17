@@ -74,6 +74,8 @@ All variables go in `~/.hermes/.env`. You can also set them with `hermes config 
 | `TOGETHER_BASE_URL` | Override Together AI base URL (default: `https://api.together.ai/v1`) |
 | `REKA_API_KEY` | Reka API key for the `reka` provider (not live-tested) |
 | `REKA_BASE_URL` | Override Reka base URL (default: `https://api.reka.ai/v1`) |
+| `BF16_API_KEY` | bf16.ai API key for the `bf16` provider ([bf16.ai/docs](https://bf16.ai/docs)) |
+| `BF16_BASE_URL` | Override bf16.ai base URL (default: `https://api.bf16.ai/v1`) |
 | `STEPFUN_API_KEY` | StepFun API key — Step-series models ([platform.stepfun.com](https://platform.stepfun.com)) |
 | `STEPFUN_BASE_URL` | Override StepFun base URL (default: `https://api.stepfun.com/v1`) |
 | `OLLAMA_API_KEY` | Ollama Cloud API key — managed Ollama catalog without local GPU ([ollama.com/settings/keys](https://ollama.com/settings/keys)) |

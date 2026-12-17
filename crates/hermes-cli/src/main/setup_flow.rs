@@ -147,7 +147,7 @@ struct CataloguePluginSetup {
     base_url: &'static str,
 }
 
-const CATALOGUE_PLUGIN_SETUP: [CataloguePluginSetup; 3] = [
+const CATALOGUE_PLUGIN_SETUP: [CataloguePluginSetup; 4] = [
     CataloguePluginSetup {
         option: SetupModelOption {
             provider: "coreweave",
@@ -174,6 +174,15 @@ const CATALOGUE_PLUGIN_SETUP: [CataloguePluginSetup; 3] = [
         },
         env_keys: &["REKA_API_KEY"],
         base_url: provider_profiles::REKA_BASE_URL,
+    },
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "bf16",
+            model: "bf16:deepseek/deepseek-v4.1-flash-uncensored",
+            label: "bf16.ai",
+        },
+        env_keys: &["BF16_API_KEY"],
+        base_url: provider_profiles::BF16_BASE_URL,
     },
 ];
 
@@ -430,6 +439,7 @@ const SETUP_MODEL_OPTIONS: &[SetupModelOption] = &[
     CATALOGUE_PLUGIN_SETUP[0].option,
     CATALOGUE_PLUGIN_SETUP[1].option,
     CATALOGUE_PLUGIN_SETUP[2].option,
+    CATALOGUE_PLUGIN_SETUP[3].option,
     SetupModelOption {
         provider: "xiaomi",
         model: "xiaomi:mimo-v2.5-pro",

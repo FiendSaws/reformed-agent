@@ -143,6 +143,7 @@ pub const UPSTAGE_BASE_URL: &str = "https://api.upstage.ai/v1";
 pub const COREWEAVE_BASE_URL: &str = "https://api.inference.wandb.ai/v1";
 pub const TOGETHER_BASE_URL: &str = "https://api.together.ai/v1";
 pub const REKA_BASE_URL: &str = "https://api.reka.ai/v1";
+pub const BF16_BASE_URL: &str = "https://api.bf16.ai/v1";
 /// The User-Agent the upstream Together provider plugin sends.
 pub const TOGETHER_USER_AGENT: &str = "HermesAgent (hermes-together-provider)";
 
@@ -204,6 +205,7 @@ pub fn canonical_provider_profile_id(provider: &str) -> Option<&'static str> {
         "coreweave" => Some("coreweave"),
         "together" | "together-ai" | "togetherai" => Some("together"),
         "reka" | "reka-ai" => Some("reka"),
+        "bf16" | "bf16.ai" | "bf16-ai" => Some("bf16"),
         "custom"
         | "ollama"
         | "ollama-local"
@@ -278,9 +280,8 @@ pub fn profile_auth_type(profile: &str) -> Option<&'static str> {
         "nous" => Some("oauth_device_code"),
         "qwen-oauth" => Some("oauth_external"),
         "nvidia" | "kimi-coding" | "kimi-coding-cn" | "openrouter" | "minimax" | "xiaomi"
-        | "deepinfra" | "fireworks" | "upstage" | "coreweave" | "together" | "reka" | "custom" => {
-            Some("api_key")
-        }
+        | "deepinfra" | "fireworks" | "upstage" | "coreweave" | "together" | "reka" | "bf16"
+        | "custom" => Some("api_key"),
         _ => None,
     }
 }
@@ -301,6 +302,7 @@ pub fn profile_base_url(profile: &str) -> Option<&'static str> {
         "coreweave" => Some(COREWEAVE_BASE_URL),
         "together" => Some(TOGETHER_BASE_URL),
         "reka" => Some(REKA_BASE_URL),
+        "bf16" => Some(BF16_BASE_URL),
         _ => None,
     }
 }
@@ -434,6 +436,7 @@ pub fn provider_base_url_from_env(provider: &str) -> Option<String> {
             "upstage" => "UPSTAGE_BASE_URL",
             "together" => "TOGETHER_BASE_URL",
             "reka" => "REKA_BASE_URL",
+            "bf16" => "BF16_BASE_URL",
             "tencent-tokenhub" => "TOKENHUB_BASE_URL",
             "deepseek" => "DEEPSEEK_BASE_URL",
             _ => return None,
@@ -480,6 +483,7 @@ pub fn provider_default_base_url(provider: &str) -> Option<&'static str> {
         "coreweave" => Some(COREWEAVE_BASE_URL),
         "together" | "together-ai" | "togetherai" => Some(TOGETHER_BASE_URL),
         "reka" | "reka-ai" => Some(REKA_BASE_URL),
+        "bf16" | "bf16.ai" | "bf16-ai" => Some(BF16_BASE_URL),
         "tencent-tokenhub" | "tencent" | "tokenhub" | "tencent-cloud" | "tencentmaas" => {
             Some(TENCENT_TOKENHUB_BASE_URL)
         }
@@ -1290,6 +1294,9 @@ mod tests {
             ("together", TOGETHER_BASE_URL),
             ("togetherai", TOGETHER_BASE_URL),
             ("reka-ai", REKA_BASE_URL),
+            ("bf16", BF16_BASE_URL),
+            ("bf16.ai", BF16_BASE_URL),
+            ("bf16-ai", BF16_BASE_URL),
         ] {
             assert_eq!(profile_auth_type(profile), Some("api_key"));
             assert_eq!(profile_base_url(profile), Some(url));
@@ -1306,6 +1313,7 @@ mod tests {
         // Upstream's Reka profile sends images in tool results as text.
         assert!(!supports_vision_tool_messages("reka-ai"));
         assert!(supports_vision_tool_messages("together"));
+        assert!(supports_vision_tool_messages("bf16"));
         assert!(!supports_vision("kimi"));
         assert!(is_kimi_code_base_url(KIMI_CODE_BASE_URL));
         assert_eq!(

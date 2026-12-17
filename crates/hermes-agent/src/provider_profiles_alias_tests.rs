@@ -172,7 +172,10 @@ fn provider_base_url_from_env_separates_gemini_oauth_and_api_key_aliases() {
 
 #[test]
 fn catalogue_plugin_providers_resolve_endpoints_and_base_url_overrides() {
-    use super::{provider_default_base_url, COREWEAVE_BASE_URL, REKA_BASE_URL, TOGETHER_BASE_URL};
+    use super::{
+        provider_default_base_url, BF16_BASE_URL, COREWEAVE_BASE_URL, REKA_BASE_URL,
+        TOGETHER_BASE_URL,
+    };
     for (raw, canonical, default_url) in [
         ("coreweave", "coreweave", COREWEAVE_BASE_URL),
         ("together", "together", TOGETHER_BASE_URL),
@@ -180,17 +183,28 @@ fn catalogue_plugin_providers_resolve_endpoints_and_base_url_overrides() {
         (" TogetherAI ", "together", TOGETHER_BASE_URL),
         ("reka", "reka", REKA_BASE_URL),
         ("reka-ai", "reka", REKA_BASE_URL),
+        ("bf16", "bf16", BF16_BASE_URL),
+        ("bf16.ai", "bf16", BF16_BASE_URL),
+        (" BF16-AI ", "bf16", BF16_BASE_URL),
     ] {
         assert_eq!(normalize_runtime_provider_name(raw), canonical, "{raw}");
         assert_eq!(provider_default_base_url(raw), Some(default_url), "{raw}");
     }
     // Read under the lock, assert after releasing it, so a failure cannot
     // poison the lock for other tests.
-    let raws = ["together", "togetherai", "reka-ai", "coreweave"];
+    let raws = [
+        "together",
+        "togetherai",
+        "reka-ai",
+        "bf16",
+        "bf16.ai",
+        "coreweave",
+    ];
     let read = {
         let _lock = crate::agent_loop::tests::env_test_lock();
         let _together = ScopedEnv::set("TOGETHER_BASE_URL", " https://together.example/v1 ");
         let _reka = ScopedEnv::set("REKA_BASE_URL", "https://reka.example/v1");
+        let _bf16 = ScopedEnv::set("BF16_BASE_URL", " https://bf16.example/v1 ");
         raws.map(provider_base_url_from_env)
     };
     assert_eq!(
@@ -199,6 +213,8 @@ fn catalogue_plugin_providers_resolve_endpoints_and_base_url_overrides() {
             Some("https://together.example/v1".to_string()),
             Some("https://together.example/v1".to_string()),
             Some("https://reka.example/v1".to_string()),
+            Some("https://bf16.example/v1".to_string()),
+            Some("https://bf16.example/v1".to_string()),
             // Upstream's CoreWeave profile declares no base URL variable.
             None,
         ]
