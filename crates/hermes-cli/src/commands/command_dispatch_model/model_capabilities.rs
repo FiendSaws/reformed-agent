@@ -319,28 +319,45 @@ fn unmet_model_requirements(
     missing
 }
 
+fn apply_provider_override_to_model_arg<S: AsRef<str>>(
+    provider: &str,
+    raw: &str,
+    known_providers: &[S],
+) -> String {
+    let model_id = hermes_core::providers::split_qualified_provider_model(
+        raw,
+        known_providers,
+        Some(provider),
+    )
+    .map(|(_, rhs)| rhs)
+    .unwrap_or_else(|| raw.trim());
+    format!("{}:{}", provider.trim(), model_id)
+}
+
 async fn handle_model_explain_command(
     app: &mut App,
     args: &[&str],
     strict_why_not: bool,
 ) -> Result<CommandResult, AgentError> {
     let (mut positional, requirements, provider_override) = parse_model_command_args(args)?;
-    if let Some(provider) = provider_override {
+    let known_providers = provider_slugs_for_config(&app.config);
+    if let Some(provider) = provider_override.as_deref() {
         if positional.is_empty() {
-            positional.push(provider);
+            positional.push(provider.to_string());
         } else {
-            let first = positional[0].clone();
-            let model_id = first
-                .split_once(':')
-                .map(|(_, rhs)| rhs.to_string())
-                .unwrap_or(first);
-            positional[0] = format!("{}:{}", provider, model_id.trim());
+            positional[0] =
+                apply_provider_override_to_model_arg(provider, &positional[0], &known_providers);
         }
     }
     let target = if positional.is_empty() {
         app.current_model.clone()
     } else {
-        normalize_model_target(&app.current_model, &positional[0])?
+        normalize_model_target_for_providers(
+            &app.current_model,
+            &positional[0],
+            &known_providers,
+            provider_override.as_deref(),
+        )?
     };
     let (guarded, remap_note) =
         guard_provider_model_selection_for_config(&target, &app.config).await?;
@@ -429,7 +446,9 @@ fn parse_model_switch_request<S: AsRef<str>>(
     if trimmed.is_empty() {
         return ModelSwitchRequest::PickProviderThenModel;
     }
-    if trimmed.contains(':') {
+    if hermes_core::providers::split_qualified_provider_model(trimmed, known_providers, None)
+        .is_some()
+    {
         return ModelSwitchRequest::SetDirect(trimmed.to_string());
     }
     if known_providers
@@ -507,13 +526,34 @@ async fn guard_provider_model_selection_for_config(
     ))
 }
 
-fn normalize_model_target(current_model: &str, raw: &str) -> Result<String, AgentError> {
+fn normalize_model_target_for_providers<S: AsRef<str>>(
+    current_model: &str,
+    raw: &str,
+    known_providers: &[S],
+    explicit_provider: Option<&str>,
+) -> Result<String, AgentError> {
     let trimmed = raw.trim();
-    if trimmed.contains(':') {
-        return normalize_provider_model(trimmed);
+    if hermes_core::providers::split_qualified_provider_model(
+        trimmed,
+        known_providers,
+        explicit_provider,
+    )
+    .is_some()
+    {
+        return normalize_provider_model_for_providers(trimmed, known_providers, explicit_provider);
     }
     let (provider, _) = split_provider_model(current_model);
-    normalize_provider_model(&format!("{}:{}", provider.trim(), trimmed))
+    let provider = provider.trim();
+    normalize_provider_model_for_providers(
+        &format!("{provider}:{trimmed}"),
+        known_providers,
+        Some(provider),
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn normalize_model_target(current_model: &str, raw: &str) -> Result<String, AgentError> {
+    normalize_model_target_for_providers(current_model, raw, &[] as &[&str], None)
 }
 
 /// Run `curses_select` safely from both plain CLI and active TUI sessions.
@@ -682,7 +722,10 @@ fn finalize_model_switch(
     true
 }
 
-fn parse_failover_chain(raw: &str) -> Result<Vec<String>, AgentError> {
+fn parse_failover_chain_for_providers<S: AsRef<str>>(
+    raw: &str,
+    known_providers: &[S],
+) -> Result<Vec<String>, AgentError> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for token in raw.split(',') {
@@ -690,13 +733,18 @@ fn parse_failover_chain(raw: &str) -> Result<Vec<String>, AgentError> {
         if trimmed.is_empty() {
             continue;
         }
-        let normalized = normalize_provider_model(trimmed)?;
+        let normalized = normalize_provider_model_for_providers(trimmed, known_providers, None)?;
         let key = normalized.to_ascii_lowercase();
         if seen.insert(key) {
             out.push(normalized);
         }
     }
     Ok(out)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn parse_failover_chain(raw: &str) -> Result<Vec<String>, AgentError> {
+    parse_failover_chain_for_providers(raw, &[] as &[&str])
 }
 
 fn read_failover_chain_from_env() -> Vec<String> {
@@ -762,7 +810,8 @@ fn handle_model_failover_command(
                     )
                 })?
                 .trim();
-            let chain = parse_failover_chain(raw)?;
+            let known_providers = provider_slugs_for_config(&app.config);
+            let chain = parse_failover_chain_for_providers(raw, &known_providers)?;
             if chain.is_empty() {
                 return Err(AgentError::Config(
                     "Failover chain cannot be empty.".to_string(),

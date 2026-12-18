@@ -6,15 +6,19 @@ type ToolStartCallback = Box<dyn Fn(&str, &serde_json::Value) + Send + Sync>;
 type ToolCompleteCallback = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 fn resolve_cli_chat_provider_model(
-    config_model: Option<&str>,
+    config: &GatewayConfig,
     model_override: Option<&str>,
     provider_override: Option<&str>,
 ) -> Result<String, AgentError> {
-    resolve_cli_chat_provider_model_with(
-        config_model,
+    let configured_providers = provider_slugs_for_config(config);
+    resolve_cli_chat_provider_model_for_config_with(
+        config.model.as_deref(),
         model_override,
         provider_override,
-        normalize_provider_model,
+        &configured_providers,
+        |model| {
+            normalize_provider_model_for_providers(model, &configured_providers, provider_override)
+        },
     )
 }
 
@@ -181,7 +185,7 @@ pub async fn handle_cli_chat(
     }
 
     let current_model = resolve_cli_chat_provider_model(
-        config.model.as_deref(),
+        &config,
         model_override.as_deref(),
         provider_override.as_deref(),
     )?;

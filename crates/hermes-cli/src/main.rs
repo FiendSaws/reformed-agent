@@ -55,8 +55,9 @@ use hermes_cli::commands::render_qr_to_terminal;
 use hermes_cli::config_env::hydrate_env_from_config;
 use hermes_cli::model_switch::{
     cached_provider_catalog_status, format_stale_auxiliary_warning, normalize_provider_model,
-    provider_catalog_entries_for_config, provider_model_ids, provider_picker_description,
-    provider_slug_from_provider_model,
+    normalize_provider_model_for_providers, provider_catalog_entries_for_config,
+    provider_model_ids, provider_picker_description, provider_slug_from_provider_model,
+    provider_slugs_for_config,
 };
 use hermes_cli::providers::provider_capability_for;
 use hermes_cli::runtime_tool_wiring::{

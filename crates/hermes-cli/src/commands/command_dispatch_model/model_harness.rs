@@ -4,10 +4,17 @@ async fn handle_model_harness_command(
 ) -> Result<CommandResult, AgentError> {
     let (current_provider, current_model_id) = model_current_provider_and_id(&app.current_model);
     let target = args.first().copied().unwrap_or_default().trim();
+    let configured_providers = provider_slugs_for_config(&app.config);
     let (provider, requested_model) = if target.is_empty() {
         (current_provider.clone(), current_model_id.clone())
-    } else if target.contains(':') {
-        let normalized = normalize_provider_model(target)?;
+    } else if hermes_core::providers::split_qualified_provider_model(
+        target,
+        &configured_providers,
+        None,
+    )
+    .is_some()
+    {
+        let normalized = normalize_provider_model_for_providers(target, &configured_providers, None)?;
         let (prov, model_id) = model_current_provider_and_id(&normalized);
         (prov, model_id)
     } else {

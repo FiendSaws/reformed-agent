@@ -387,6 +387,21 @@ fn merge_fallback_provider_metadata(map: &mut Mapping, provider: &str, entry: &M
     map.insert(llm_key, Value::Mapping(llm));
 }
 
+fn configured_yaml_providers(map: &Mapping) -> Vec<String> {
+    map.get(key("llm_providers"))
+        .and_then(Value::as_mapping)
+        .map(|providers| {
+            providers
+                .keys()
+                .filter_map(as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn push_fallback_spec(spec: String, chain: &mut Vec<Value>, seen: &mut HashSet<String>) {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
@@ -428,13 +443,20 @@ fn collect_fallback_entries(
             };
 
             let spec = match provider {
-                Some(provider) if !model.contains(':') => {
-                    merge_fallback_provider_metadata(map, provider, &entry);
-                    format!("{provider}:{model}")
-                }
                 Some(provider) => {
                     merge_fallback_provider_metadata(map, provider, &entry);
-                    model.to_string()
+                    let configured = configured_yaml_providers(map);
+                    if hermes_core::providers::split_qualified_provider_model(
+                        model,
+                        &configured,
+                        Some(provider),
+                    )
+                    .is_some()
+                    {
+                        model.to_string()
+                    } else {
+                        format!("{provider}:{model}")
+                    }
                 }
                 None => model.to_string(),
             };
@@ -1276,6 +1298,7 @@ custom_providers:
   - ignored
   - { base_url: "https://unused.invalid/v1" }
   - { name: fixture, base_url: " https://first.invalid/v1/ " }
+  - { name: secondary, base_url: "https://secondary.invalid/v1/" }
 fallback_models:
   - "primary:stable"
   - "  "
@@ -1356,6 +1379,42 @@ fallback_model:
                 .and_then(|p| p.api_key_env.as_deref()),
             Some("NOUS_API_KEY")
         );
+    }
+
+    #[test]
+    fn fallback_providers_and_legacy_model_preserve_colon_bearing_model_ids() {
+        let raw = r#"
+fallback_providers:
+  - provider: bf16
+    model: bf16/auto:fast
+  - provider: bf16
+    model: bf16/auto:coding
+  - provider: bf16
+    model: bf16:bf16/auto:fast
+  - provider: bf16
+    model: bf16.ai:bf16/auto:coding
+  - provider: custom-gw
+    model: bf16/auto:fast
+  - provider: custom-gw
+    model: custom-gw:bf16/auto:coding
+fallback_model:
+  provider: bf16
+  model: bf16/auto:reasoning
+"#;
+        let cfg = parse_fixture(raw);
+
+        assert_eq!(
+            cfg.fallback_models,
+            vec![
+                "bf16:bf16/auto:fast".to_string(),
+                "bf16:bf16/auto:coding".to_string(),
+                "bf16.ai:bf16/auto:coding".to_string(),
+                "custom-gw:bf16/auto:fast".to_string(),
+                "custom-gw:bf16/auto:coding".to_string(),
+                "bf16:bf16/auto:reasoning".to_string(),
+            ]
+        );
+        assert_eq!(cfg.fallback_model.as_deref(), Some("bf16:bf16/auto:fast"));
     }
 
     #[test]

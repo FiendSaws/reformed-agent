@@ -349,6 +349,7 @@ fn together_catalog_keeps_only_chat_models() {
 fn catalogue_plugin_requests_send_no_query_and_togethers_user_agent() {
     let request = |provider: &str, key: Option<&str>| {
         openai_compatible_catalog_request(provider, "https://fixture.example/v1/", key)
+            .expect("catalog client")
             .build()
             .expect("request")
     };

@@ -206,9 +206,97 @@ fn openai_compatible_catalog_endpoint(provider: &str) -> Option<CatalogEndpoint>
     Some(endpoint)
 }
 
+const CATALOG_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const CATALOG_HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const METADATA_IPV6: [std::net::Ipv6Addr; 3] = [
+    std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254),
+    std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023),
+    std::net::Ipv6Addr::new(0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254),
+];
+
+fn build_catalog_http_client(timeout: std::time::Duration) -> reqwest::Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
+        .connect_timeout(CATALOG_HTTP_CONNECT_TIMEOUT.min(timeout))
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none());
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    builder.build()
+}
+
+fn catalog_http_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| build_catalog_http_client(CATALOG_HTTP_TIMEOUT).ok())
+        .as_ref()
+}
+
 fn is_safe_remote_catalog_base_url(url: &str) -> bool {
     reqwest::Url::parse(url).is_ok_and(|parsed| parsed.scheme() == "https")
         && hermes_tools::tools::url_safety::is_safe_url(url)
+}
+
+fn is_loopback_catalog_base_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("localhost.") {
+        return true;
+    }
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host);
+    match bare_host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4().is_some_and(|v4| v4.is_loopback())
+        }
+        Err(_) => false,
+    }
+}
+
+fn is_private_lan_catalog_base_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host);
+    match bare_host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            (ip.segments()[0] & 0xfe00) == 0xfc00 && !METADATA_IPV6.contains(&ip)
+        }
+        Err(_) => false,
+    }
+}
+
+fn is_safe_configured_catalog_base_url(catalog_provider: &str, base_url: &str) -> bool {
+    if is_safe_remote_catalog_base_url(base_url) {
+        return true;
+    }
+    if is_local_openai_compatible_provider(catalog_provider) {
+        return is_loopback_catalog_base_url(base_url)
+            || is_private_lan_catalog_base_url(base_url);
+    }
+    let is_remote_builtin = curated_provider_slugs()
+        .iter()
+        .any(|slug| slug.eq_ignore_ascii_case(catalog_provider));
+    !is_remote_builtin && is_loopback_catalog_base_url(base_url)
 }
 
 fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, String)> {
@@ -251,13 +339,13 @@ fn openai_compatible_models_url(provider: &str, base_url: &str) -> String {
     }
 }
 
-/// The `/models` request for `provider`'s catalogue.
-fn openai_compatible_catalog_request(
+fn openai_compatible_catalog_request_with_client(
+    client: &reqwest::Client,
     provider: &str,
     base_url: &str,
     api_key: Option<&str>,
 ) -> reqwest::RequestBuilder {
-    let mut request = reqwest::Client::new().get(openai_compatible_models_url(provider, base_url));
+    let mut request = client.get(openai_compatible_models_url(provider, base_url));
     if provider == "together" {
         request = request.header(
             "User-Agent",
@@ -270,6 +358,17 @@ fn openai_compatible_catalog_request(
     request
 }
 
+/// The `/models` request for `provider`'s catalogue.
+fn openai_compatible_catalog_request(
+    provider: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Option<reqwest::RequestBuilder> {
+    catalog_http_client().map(|client| {
+        openai_compatible_catalog_request_with_client(client, provider, base_url, api_key)
+    })
+}
+
 /// `provider` selects the rows its picker keeps (see [`catalog_model_ids`]).
 async fn fetch_openai_compatible_live_models(
     provider: &str,
@@ -279,7 +378,9 @@ async fn fetch_openai_compatible_live_models(
     if cfg!(test) {
         return Vec::new();
     }
-    let request = openai_compatible_catalog_request(provider, base_url, api_key);
+    let Some(request) = openai_compatible_catalog_request(provider, base_url, api_key) else {
+        return Vec::new();
+    };
     fetch_model_catalog_ids(provider, request).await
 }
 
@@ -453,9 +554,16 @@ async fn fetch_nous_live_models() -> Vec<String> {
     let Some((base_url, token)) = resolve_nous_catalog_endpoint_and_token().await else {
         return Vec::new();
     };
+    let Some(client) = catalog_http_client() else {
+        return Vec::new();
+    };
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    fetch_model_catalog_ids("nous", reqwest::Client::new().get(url).bearer_auth(token)).await
+    fetch_model_catalog_ids("nous", client.get(url).bearer_auth(token)).await
 }
+
+#[cfg(test)]
+#[path = "live_catalog_tests.rs"]
+mod live_catalog_tests;
 
 #[cfg(all(test, any(coverage, feature = "coverage-gen")))]
 #[path = "live_catalog_coverage_gen.rs"]

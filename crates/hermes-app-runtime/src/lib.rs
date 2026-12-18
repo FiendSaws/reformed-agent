@@ -333,10 +333,11 @@ fn with_extra_body_field(extra_body: Option<Value>, key: &str, value: Value) -> 
     Value::Object(map)
 }
 
-pub fn resolve_cli_chat_provider_model_with(
+pub fn resolve_cli_chat_provider_model_for_config_with<S: AsRef<str>>(
     config_model: Option<&str>,
     model_override: Option<&str>,
     provider_override: Option<&str>,
+    configured_providers: &[S],
     normalize_provider_model: impl Fn(&str) -> Result<String, AgentError>,
 ) -> Result<String, AgentError> {
     let provider_override = provider_override
@@ -362,16 +363,41 @@ pub fn resolve_cli_chat_provider_model_with(
         }
     }
     if let Some(provider) = provider_override.as_deref() {
-        if let Some((_, model_name)) = current_model.split_once(':') {
-            current_model = format!("{provider}:{}", model_name.trim());
+        if let Some((_, model_name)) = hermes_core::providers::split_qualified_provider_model(
+            &current_model,
+            configured_providers,
+            Some(provider),
+        ) {
+            current_model = format!("{provider}:{model_name}");
         } else {
             current_model = format!("{provider}:{}", current_model.trim());
         }
     }
-    if !current_model.contains(':') {
+    if hermes_core::providers::split_qualified_provider_model(
+        &current_model,
+        configured_providers,
+        provider_override.as_deref(),
+    )
+    .is_none()
+    {
         current_model = normalize_provider_model(&current_model)?;
     }
     Ok(current_model)
+}
+
+pub fn resolve_cli_chat_provider_model_with(
+    config_model: Option<&str>,
+    model_override: Option<&str>,
+    provider_override: Option<&str>,
+    normalize_provider_model: impl Fn(&str) -> Result<String, AgentError>,
+) -> Result<String, AgentError> {
+    resolve_cli_chat_provider_model_for_config_with(
+        config_model,
+        model_override,
+        provider_override,
+        &[] as &[&str],
+        normalize_provider_model,
+    )
 }
 
 pub fn apply_cli_chat_runtime_env(provider_model: &str) {

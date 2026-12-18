@@ -791,6 +791,61 @@
     }
 
     #[test]
+    fn setup_qualifies_colon_bearing_bf16_router_models() {
+        for model in [
+            "bf16/auto",
+            "bf16/auto:fast",
+            "bf16/auto:coding",
+            "bf16/auto:reasoning",
+        ] {
+            assert_eq!(
+                qualify_setup_catalog_model("bf16", model),
+                format!("bf16:{model}"),
+                "catalog {model}"
+            );
+            assert_eq!(
+                qualify_setup_custom_model("bf16", model),
+                format!("bf16:{model}"),
+                "custom {model}"
+            );
+        }
+        assert_eq!(
+            qualify_setup_catalog_model("bf16", "bf16:bf16/auto:fast"),
+            "bf16:bf16/auto:fast"
+        );
+        assert_eq!(
+            qualify_setup_catalog_model("bf16", "bf16.ai:bf16/auto:fast"),
+            "bf16.ai:bf16/auto:fast"
+        );
+        assert_eq!(
+            qualify_setup_catalog_model("ollama-local", "mistral:7b"),
+            "ollama-local:mistral:7b"
+        );
+        assert_eq!(
+            qualify_setup_custom_model("bf16", "bf16:bf16/auto:fast"),
+            "bf16:bf16/auto:fast"
+        );
+        assert_eq!(
+            qualify_setup_custom_model("bf16", "openrouter:custom-1"),
+            "openrouter:custom-1"
+        );
+
+        let suggested = vec![
+            "bf16/auto".to_string(),
+            "bf16/auto:fast".to_string(),
+            "bf16/auto:coding".to_string(),
+        ];
+        assert_eq!(
+            setup_default_model_pick_index("bf16", "bf16:bf16/auto:fast", &suggested),
+            1
+        );
+        assert_eq!(
+            setup_default_model_pick_index("bf16", "bf16/auto:coding", &suggested),
+            2
+        );
+    }
+
+    #[test]
     fn setup_provider_env_keys_include_nous() {
         assert_eq!(setup_provider_display("nous"), "Nous");
         assert_eq!(setup_provider_env_keys("nous"), &["NOUS_API_KEY"]);

@@ -89,6 +89,15 @@ async fn quorum_models_resolve_and_persist_offline_catalogue_choices() {
         return;
     }
     let mut app = build_test_app_with_stream(&hermes_config::hermes_home()).await;
+    let mut cfg = (*app.config).clone();
+    cfg.llm_providers.insert(
+        "fixture-provider".into(),
+        hermes_config::LlmProviderConfig {
+            discover_models: false,
+            ..Default::default()
+        },
+    );
+    app.config = std::sync::Arc::new(cfg);
     app.current_model = "moa:default".into();
     handle_quorum_command(&mut app, &["on"]).await.unwrap();
     handle_quorum_command(

@@ -183,6 +183,69 @@ pub fn canonical_provider_id(provider: &str) -> String {
     }
 }
 
+/// Whether `provider` names a built-in provider or one of its known aliases.
+pub fn is_known_provider(provider: &str) -> bool {
+    let trimmed = provider.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let canonical = canonical_provider_id(trimmed);
+    KNOWN_PROVIDERS
+        .iter()
+        .chain(MODELS_DEV_MERGED_PROVIDERS.iter())
+        .any(|known| known.eq_ignore_ascii_case(&canonical))
+}
+
+/// Whether `prefix` resolves to a known provider, one of `configured_providers`,
+/// or `explicit_provider` (directly or through canonical provider aliases).
+pub fn is_provider_prefix<S: AsRef<str>>(
+    prefix: &str,
+    configured_providers: &[S],
+    explicit_provider: Option<&str>,
+) -> bool {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if is_known_provider(trimmed) {
+        return true;
+    }
+    let canonical = canonical_provider_id(trimmed);
+    if let Some(explicit) = explicit_provider
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if trimmed.eq_ignore_ascii_case(explicit)
+            || canonical.eq_ignore_ascii_case(&canonical_provider_id(explicit))
+        {
+            return true;
+        }
+    }
+    configured_providers.iter().any(|candidate| {
+        let candidate = candidate.as_ref().trim();
+        !candidate.is_empty()
+            && (trimmed.eq_ignore_ascii_case(candidate)
+                || canonical.eq_ignore_ascii_case(&canonical_provider_id(candidate)))
+    })
+}
+
+/// Split `spec` into `(provider, model)` only when the substring before the
+/// first `:` identifies a known, configured, or explicit provider.
+pub fn split_qualified_provider_model<'a, S: AsRef<str>>(
+    spec: &'a str,
+    configured_providers: &[S],
+    explicit_provider: Option<&str>,
+) -> Option<(&'a str, &'a str)> {
+    let trimmed = spec.trim();
+    let (left, right) = trimmed.split_once(':')?;
+    let left = left.trim();
+    if is_provider_prefix(left, configured_providers, explicit_provider) {
+        Some((left, right.trim()))
+    } else {
+        None
+    }
+}
+
 pub fn provider_capability_for(provider: &str) -> Option<ProviderCapability> {
     let normalized = canonical_provider_id(provider);
     if normalized.is_empty() {
@@ -570,6 +633,53 @@ mod tests {
             missing.is_empty(),
             "bundled model-provider plugin dirs missing from Rust known_providers: {:?}",
             missing
+        );
+    }
+
+    #[test]
+    fn split_qualified_provider_model_preserves_colon_bearing_model_ids() {
+        let none: &[&str] = &[];
+        assert!(super::is_known_provider("bf16"));
+        assert!(super::is_known_provider("bf16.ai"));
+        assert!(super::is_known_provider("BF16-AI"));
+        assert!(super::is_known_provider("groq"));
+        assert!(!super::is_known_provider(""));
+        assert!(!super::is_known_provider("   "));
+        assert!(!super::is_known_provider("bf16/auto"));
+
+        for model in [
+            "bf16/auto:fast",
+            "bf16/auto:coding",
+            "bf16/auto:reasoning",
+            "nvidia/nemotron-3.5-lightning:free",
+            ":gpt-4o",
+        ] {
+            assert_eq!(
+                super::split_qualified_provider_model(model, none, Some("bf16")),
+                None,
+                "{model} must not be treated as provider-qualified"
+            );
+        }
+
+        assert_eq!(
+            super::split_qualified_provider_model("bf16:bf16/auto:fast", none, Some("bf16")),
+            Some(("bf16", "bf16/auto:fast"))
+        );
+        assert_eq!(
+            super::split_qualified_provider_model("bf16.ai:bf16/auto:coding", none, Some("bf16")),
+            Some(("bf16.ai", "bf16/auto:coding"))
+        );
+        assert_eq!(
+            super::split_qualified_provider_model("custom-gw:bf16/auto:fast", &["custom-gw"], None),
+            Some(("custom-gw", "bf16/auto:fast"))
+        );
+        assert_eq!(
+            super::split_qualified_provider_model(
+                "custom-gw:bf16/auto:fast",
+                none,
+                Some("custom-gw")
+            ),
+            Some(("custom-gw", "bf16/auto:fast"))
         );
     }
 }

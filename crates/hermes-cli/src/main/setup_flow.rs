@@ -571,6 +571,37 @@ fn setup_provider_defaults() -> Vec<SetupModelOption> {
     providers
 }
 
+fn qualify_setup_catalog_model(selected_provider: &str, candidate: &str) -> String {
+    let trimmed = candidate.trim();
+    if let Some((left, _)) = trimmed.split_once(':') {
+        let left = left.trim();
+        if !left.is_empty()
+            && (left.eq_ignore_ascii_case(selected_provider)
+                || hermes_core::providers::canonical_provider_id(left).eq_ignore_ascii_case(
+                    &hermes_core::providers::canonical_provider_id(selected_provider),
+                ))
+        {
+            return trimmed.to_string();
+        }
+    }
+    format!("{selected_provider}:{trimmed}")
+}
+
+fn qualify_setup_custom_model(selected_provider: &str, candidate: &str) -> String {
+    let trimmed = candidate.trim();
+    if hermes_core::providers::split_qualified_provider_model(
+        trimmed,
+        &[] as &[&str],
+        Some(selected_provider),
+    )
+    .is_some()
+    {
+        trimmed.to_string()
+    } else {
+        format!("{selected_provider}:{trimmed}")
+    }
+}
+
 fn setup_default_model_pick_index(
     selected_provider: &str,
     current_provider_model: &str,
@@ -580,10 +611,13 @@ fn setup_default_model_pick_index(
         return 0;
     }
     let normalized_target = current_provider_model.trim().to_ascii_lowercase();
-    let target_model_id = current_provider_model
-        .split_once(':')
-        .map(|(_, model)| model.trim().to_ascii_lowercase())
-        .unwrap_or_else(|| current_provider_model.trim().to_ascii_lowercase());
+    let target_model_id = hermes_core::providers::split_qualified_provider_model(
+        current_provider_model,
+        &[] as &[&str],
+        Some(selected_provider),
+    )
+    .map(|(_, model)| model.to_ascii_lowercase())
+    .unwrap_or_else(|| normalized_target.clone());
 
     if let Some(idx) = displayed_suggested_models.iter().position(|candidate| {
         let candidate_norm = candidate.trim().to_ascii_lowercase();
@@ -1354,13 +1388,6 @@ async fn run_setup(cli: Cli) -> Result<(), AgentError> {
         .into_iter()
         .take(suggested_limit)
         .collect();
-    let qualify_model = |candidate: &str| {
-        if candidate.contains(':') {
-            candidate.to_string()
-        } else {
-            format!("{selected_provider}:{candidate}")
-        }
-    };
     if displayed_suggested_models.is_empty() {
         print!("Model ID for {} [{}]: ", selected_provider_label, model);
         io::stdout().flush().ok();
@@ -1368,12 +1395,15 @@ async fn run_setup(cli: Cli) -> Result<(), AgentError> {
         stdin.read_line(&mut model_override).ok();
         let model_override = model_override.trim();
         if !model_override.is_empty() {
-            model = normalize_provider_model(&qualify_model(model_override))?;
+            model = normalize_provider_model(&qualify_setup_custom_model(
+                &selected_provider,
+                model_override,
+            ))?;
         }
     } else {
         let mut suggested_labels: Vec<String> = displayed_suggested_models
             .iter()
-            .map(|candidate| qualify_model(candidate))
+            .map(|candidate| qualify_setup_catalog_model(&selected_provider, candidate))
             .collect();
         suggested_labels.push("Custom model ID…".to_string());
         let model_title = if matches!(selected_provider.as_str(), "nous" | "nous-api") {
@@ -1390,7 +1420,10 @@ async fn run_setup(cli: Cli) -> Result<(), AgentError> {
         let suggested_pick =
             hermes_cli::curses_select(&model_title, &suggested_labels, default_model_index);
         if suggested_pick.confirmed && suggested_pick.index < displayed_suggested_models.len() {
-            model = qualify_model(&displayed_suggested_models[suggested_pick.index]);
+            model = qualify_setup_catalog_model(
+                &selected_provider,
+                &displayed_suggested_models[suggested_pick.index],
+            );
         } else if suggested_pick.confirmed {
             print!(
                 "Custom model ID for {} (provider prefix optional) [{}]: ",
@@ -1401,13 +1434,16 @@ async fn run_setup(cli: Cli) -> Result<(), AgentError> {
             stdin.read_line(&mut model_override).ok();
             let model_override = model_override.trim();
             if !model_override.is_empty() {
-                model = normalize_provider_model(&qualify_model(model_override))?;
+                model = normalize_provider_model(&qualify_setup_custom_model(
+                    &selected_provider,
+                    model_override,
+                ))?;
             }
         }
     }
     if model.is_empty() {
         let id = require_model_id(&mut stdin.lock(), selected_provider_label)?;
-        model = normalize_provider_model(&qualify_model(&id))?;
+        model = normalize_provider_model(&qualify_setup_custom_model(&selected_provider, &id))?;
     }
 
     // 7. Prompt for personality (full setup only).

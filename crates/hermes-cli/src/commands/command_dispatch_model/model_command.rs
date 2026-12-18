@@ -24,23 +24,24 @@ async fn handle_model_command(app: &mut App, args: &[&str]) -> Result<CommandRes
     }
 
     let (mut positional, requirements, provider_override) = parse_model_command_args(args)?;
-    if let Some(provider) = provider_override {
+    let known_providers = provider_slugs_for_config(&app.config);
+    if let Some(provider) = provider_override.as_deref() {
         if positional.is_empty() {
-            positional.push(provider);
+            positional.push(provider.to_string());
         } else {
-            let first = positional[0].clone();
-            let model_id = first
-                .split_once(':')
-                .map(|(_, rhs)| rhs.to_string())
-                .unwrap_or(first);
-            positional[0] = format!("{}:{}", provider, model_id.trim());
+            positional[0] =
+                apply_provider_override_to_model_arg(provider, &positional[0], &known_providers);
         }
     }
     let positional_refs: Vec<&str> = positional.iter().map(String::as_str).collect();
-    let known_providers = provider_slugs_for_config(&app.config);
     match parse_model_switch_request(&positional_refs, &known_providers) {
         ModelSwitchRequest::SetDirect(raw) => {
-            let provider_model = normalize_model_target(&app.current_model, &raw)?;
+            let provider_model = normalize_model_target_for_providers(
+                &app.current_model,
+                &raw,
+                &known_providers,
+                provider_override.as_deref(),
+            )?;
             let (guarded, note) =
                 guard_provider_model_selection_for_config(&provider_model, &app.config).await?;
             if !requirements.is_empty() {

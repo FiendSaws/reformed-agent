@@ -564,7 +564,8 @@ pub fn apply_env_overrides(config: &mut GatewayConfig) {
         ("TABBYAPI_API_KEY", "tabbyapi"),
     ] {
         if let Ok(v) = std::env::var(env_var) {
-            if v.trim().is_empty() {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
                 continue;
             }
             if !env_overridden_providers.insert(provider_name) {
@@ -574,7 +575,7 @@ pub fn apply_env_overrides(config: &mut GatewayConfig) {
                 .llm_providers
                 .entry(provider_name.to_string())
                 .or_default();
-            entry.api_key = Some(v);
+            entry.api_key = Some(trimmed.to_string());
             entry.api_key_env_source = Some(env_var.to_string());
         }
     }
@@ -603,14 +604,15 @@ pub fn apply_env_overrides(config: &mut GatewayConfig) {
         ("TABBYAPI_BASE_URL", "tabbyapi"),
     ] {
         if let Ok(v) = std::env::var(env_var) {
-            if v.trim().is_empty() {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
                 continue;
             }
             config
                 .llm_providers
                 .entry(provider_name.to_string())
                 .or_default()
-                .base_url = Some(v);
+                .base_url = Some(trimmed.to_string());
         }
     }
 

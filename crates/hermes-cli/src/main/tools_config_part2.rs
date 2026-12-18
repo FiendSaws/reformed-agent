@@ -62,7 +62,9 @@ async fn run_model(cli: Cli, provider_model: Option<String>) -> Result<(), Agent
 
     match provider_model {
         Some(pm) => {
-            let normalized = normalize_provider_model(&pm)?;
+            let configured_providers = provider_slugs_for_config(&config);
+            let normalized =
+                normalize_provider_model_for_providers(&pm, &configured_providers, None)?;
             let cfg_path = hermes_state_root(&cli).join("config.yaml");
             let disk = hermes_config::persist_model_selection(&cfg_path, &normalized)
                 .map_err(|e| AgentError::Config(e.to_string()))?;

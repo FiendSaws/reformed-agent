@@ -1009,13 +1009,68 @@ mod tests {
     #[test]
     fn provider_override_keeps_model_slug() {
         let resolved = resolve_cli_chat_provider_model_with(
-            Some("original: catalogue/model"),
+            Some("openai: catalogue/model"),
             None,
             Some(" NEW "),
             |_| panic!("a qualified model requires no normalisation"),
         )
         .expect("resolve");
         assert_eq!(resolved, "new:catalogue/model");
+
+        let configured = resolve_cli_chat_provider_model_for_config_with(
+            Some("original: catalogue/model"),
+            None,
+            Some(" NEW "),
+            &["original"],
+            |_| panic!("a configured qualified model requires no normalisation"),
+        )
+        .expect("resolve configured");
+        assert_eq!(configured, "new:catalogue/model");
+    }
+
+    #[test]
+    fn resolve_cli_chat_provider_model_preserves_colon_bearing_bf16_models() {
+        let _lock = env_test_lock();
+        let _env = EnvSnapshot::capture(&["HERMES_INFERENCE_MODEL"]);
+        std::env::remove_var("HERMES_INFERENCE_MODEL");
+
+        for model in ["bf16/auto:fast", "bf16/auto:coding", "bf16/auto:reasoning"] {
+            let resolved = resolve_cli_chat_provider_model_with(
+                Some("openai:gpt-4o"),
+                Some(model),
+                Some("bf16"),
+                |_| panic!("explicit provider should not fall back to normalize"),
+            )
+            .expect("resolve bf16 router");
+            assert_eq!(resolved, format!("bf16:{model}"), "{model}");
+        }
+
+        let already_qualified = resolve_cli_chat_provider_model_with(
+            Some("openai:gpt-4o"),
+            Some("bf16:bf16/auto:fast"),
+            Some("bf16"),
+            |_| panic!("already qualified"),
+        )
+        .expect("resolve already qualified");
+        assert_eq!(already_qualified, "bf16:bf16/auto:fast");
+
+        let alias_qualified = resolve_cli_chat_provider_model_with(
+            Some("openai:gpt-4o"),
+            Some("bf16.ai:bf16/auto:fast"),
+            Some("bf16"),
+            |_| panic!("alias qualified"),
+        )
+        .expect("resolve alias qualified");
+        assert_eq!(alias_qualified, "bf16:bf16/auto:fast");
+
+        let bare_without_provider = resolve_cli_chat_provider_model_with(
+            Some("openai:gpt-4o"),
+            Some("bf16/auto:fast"),
+            None,
+            |m| Ok(format!("openai:{m}")),
+        )
+        .expect("normalize bare colon-bearing model");
+        assert_eq!(bare_without_provider, "openai:bf16/auto:fast");
     }
 
     #[test]
