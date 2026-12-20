@@ -276,7 +276,8 @@ fn is_private_lan_catalog_base_url(url: &str) -> bool {
         Ok(std::net::IpAddr::V6(ip)) => {
             (ip.segments()[0] & 0xfe00) == 0xfc00 && !METADATA_IPV6.contains(&ip)
         }
-        Err(_) => false,
+        // An mDNS name (RFC 6762) resolves only on the local link.
+        Err(_) => host.trim_end_matches('.').ends_with(".local"),
     }
 }
 

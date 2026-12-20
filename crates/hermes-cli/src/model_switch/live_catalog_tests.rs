@@ -183,6 +183,8 @@ fn configured_catalog_url_policy_enforces_https_and_exempts_local_or_loopback() 
         "http://192.168.1.50:11434/v1",
         "https://192.168.1.50:11434/v1",
         "http://[fd12:3456:789a::1]:11434/v1",
+        "http://workstation.local:11434/v1",
+        "http://Workstation.LOCAL.:11434/v1",
     ] {
         assert!(
             is_safe_configured_catalog_base_url("ollama-local", allowed_local),
@@ -193,6 +195,8 @@ fn configured_catalog_url_policy_enforces_https_and_exempts_local_or_loopback() 
         "http://169.254.169.254/v1",
         "http://[fd00:ec2::254]/v1",
         "https://metadata.google.internal/v1",
+        "http://ollama.example:11434/v1",
+        "http://local:11434/v1",
         "ftp://127.0.0.1:11434/v1",
         "ftp://192.168.1.50:11434/v1",
         "not-a-url",
