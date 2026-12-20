@@ -293,11 +293,13 @@ fn model_switch_updates_only_the_selection_in_each_profile_shape() {
 
 #[test]
 fn parse_failover_chain_dedupes_and_skips_empty() {
-    let chain = parse_failover_chain("openai:gpt-4o, ,openai:gpt-4o,").unwrap();
+    let chain =
+        parse_failover_chain_for_providers("openai:gpt-4o, ,openai:gpt-4o,", &[] as &[&str])
+            .unwrap();
     assert_eq!(chain.len(), 1);
     assert!(chain[0].contains("gpt-4o"));
 
-    let empty = parse_failover_chain(" , ,").unwrap();
+    let empty = parse_failover_chain_for_providers(" , ,", &[] as &[&str]).unwrap();
     assert!(empty.is_empty());
 
     let caps = ResolvedModelCapabilities {

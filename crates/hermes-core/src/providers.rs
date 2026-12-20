@@ -197,7 +197,7 @@ pub fn is_known_provider(provider: &str) -> bool {
 }
 
 /// Whether `prefix` resolves to a known provider, one of `configured_providers`,
-/// or `explicit_provider` (directly or through canonical provider aliases).
+/// or `explicit_provider`.
 pub fn is_provider_prefix<S: AsRef<str>>(
     prefix: &str,
     configured_providers: &[S],
@@ -210,23 +210,12 @@ pub fn is_provider_prefix<S: AsRef<str>>(
     if is_known_provider(trimmed) {
         return true;
     }
-    let canonical = canonical_provider_id(trimmed);
-    if let Some(explicit) = explicit_provider
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        if trimmed.eq_ignore_ascii_case(explicit)
-            || canonical.eq_ignore_ascii_case(&canonical_provider_id(explicit))
-        {
-            return true;
-        }
+    if explicit_provider.is_some_and(|explicit| trimmed.eq_ignore_ascii_case(explicit.trim())) {
+        return true;
     }
-    configured_providers.iter().any(|candidate| {
-        let candidate = candidate.as_ref().trim();
-        !candidate.is_empty()
-            && (trimmed.eq_ignore_ascii_case(candidate)
-                || canonical.eq_ignore_ascii_case(&canonical_provider_id(candidate)))
-    })
+    configured_providers
+        .iter()
+        .any(|candidate| trimmed.eq_ignore_ascii_case(candidate.as_ref().trim()))
 }
 
 /// Split `spec` into `(provider, model)` only when the substring before the
@@ -647,6 +636,27 @@ mod tests {
         assert!(!super::is_known_provider("   "));
         assert!(!super::is_known_provider("bf16/auto"));
 
+        assert!(!super::is_provider_prefix("", &[""], Some("")));
+        assert!(!super::is_provider_prefix("   ", &["   "], Some("   ")));
+        assert!(super::is_provider_prefix("bf16", none, None));
+        assert!(super::is_provider_prefix("bf16.ai", none, None));
+        assert!(super::is_provider_prefix(
+            " CUSTOM-GW ",
+            none,
+            Some(" custom-gw ")
+        ));
+        assert!(super::is_provider_prefix(
+            " CUSTOM-GW ",
+            &["other-gw", " custom-gw "],
+            None
+        ));
+        assert!(!super::is_provider_prefix(
+            "bf16/auto",
+            &["custom-gw", "  "],
+            Some("other-gw")
+        ));
+        assert!(!super::is_provider_prefix("unknown-gw", none, Some("  ")));
+
         for model in [
             "bf16/auto:fast",
             "bf16/auto:coding",
@@ -655,7 +665,7 @@ mod tests {
             ":gpt-4o",
         ] {
             assert_eq!(
-                super::split_qualified_provider_model(model, none, Some("bf16")),
+                super::split_qualified_provider_model(model, &["custom-gw"], Some("bf16")),
                 None,
                 "{model} must not be treated as provider-qualified"
             );

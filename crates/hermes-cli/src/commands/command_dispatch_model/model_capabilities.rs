@@ -357,7 +357,7 @@ async fn handle_model_explain_command(
             &positional[0],
             &known_providers,
             provider_override.as_deref(),
-        )?
+        )
     };
     let (guarded, remap_note) =
         guard_provider_model_selection_for_config(&target, &app.config).await?;
@@ -531,7 +531,7 @@ fn normalize_model_target_for_providers<S: AsRef<str>>(
     raw: &str,
     known_providers: &[S],
     explicit_provider: Option<&str>,
-) -> Result<String, AgentError> {
+) -> String {
     let trimmed = raw.trim();
     if hermes_core::providers::split_qualified_provider_model(
         trimmed,
@@ -540,20 +540,11 @@ fn normalize_model_target_for_providers<S: AsRef<str>>(
     )
     .is_some()
     {
-        return normalize_provider_model_for_providers(trimmed, known_providers, explicit_provider);
+        return trimmed.to_string();
     }
     let (provider, _) = split_provider_model(current_model);
     let provider = provider.trim();
-    normalize_provider_model_for_providers(
-        &format!("{provider}:{trimmed}"),
-        known_providers,
-        Some(provider),
-    )
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn normalize_model_target(current_model: &str, raw: &str) -> Result<String, AgentError> {
-    normalize_model_target_for_providers(current_model, raw, &[] as &[&str], None)
+    format!("{provider}:{trimmed}")
 }
 
 /// Run `curses_select` safely from both plain CLI and active TUI sessions.
@@ -740,11 +731,6 @@ fn parse_failover_chain_for_providers<S: AsRef<str>>(
         }
     }
     Ok(out)
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn parse_failover_chain(raw: &str) -> Result<Vec<String>, AgentError> {
-    parse_failover_chain_for_providers(raw, &[] as &[&str])
 }
 
 fn read_failover_chain_from_env() -> Vec<String> {

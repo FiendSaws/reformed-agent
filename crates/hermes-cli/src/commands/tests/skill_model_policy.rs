@@ -961,15 +961,23 @@ llm_providers:
 
     #[test]
     fn normalize_model_target_uses_current_provider_for_bare_model() {
-        let normalized = normalize_model_target("nous:moonshotai/kimi-k2.6", "openai/gpt-5.5")
-            .expect("normalize");
+        let normalized = normalize_model_target_for_providers(
+            "nous:moonshotai/kimi-k2.6",
+            "openai/gpt-5.5",
+            &[] as &[&str],
+            None,
+        );
         assert_eq!(normalized, "nous:openai/gpt-5.5");
     }
 
     #[test]
     fn normalize_model_target_keeps_explicit_provider_model() {
-        let normalized = normalize_model_target("nous:moonshotai/kimi-k2.6", "openai:gpt-5.4")
-            .expect("normalize");
+        let normalized = normalize_model_target_for_providers(
+            "nous:moonshotai/kimi-k2.6",
+            "openai:gpt-5.4",
+            &[] as &[&str],
+            None,
+        );
         assert_eq!(normalized, "openai:gpt-5.4");
     }
 
@@ -990,7 +998,12 @@ llm_providers:
                 format!("bf16:{model}")
             );
             assert_eq!(
-                normalize_model_target("bf16:bf16/auto", model).expect("current provider"),
+                normalize_model_target_for_providers(
+                    "bf16:bf16/auto",
+                    model,
+                    &[] as &[&str],
+                    None,
+                ),
                 format!("bf16:{model}")
             );
         }
@@ -1012,8 +1025,7 @@ llm_providers:
                 "custom-gw:bf16/auto:fast",
                 &providers,
                 None,
-            )
-            .expect("configured provider"),
+            ),
             "custom-gw:bf16/auto:fast"
         );
     }

@@ -224,11 +224,11 @@ fn build_catalog_http_client(timeout: std::time::Duration) -> reqwest::Result<re
     builder.build()
 }
 
-fn catalog_http_client() -> Option<&'static reqwest::Client> {
-    static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| build_catalog_http_client(CATALOG_HTTP_TIMEOUT).ok())
-        .as_ref()
+fn catalog_http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        build_catalog_http_client(CATALOG_HTTP_TIMEOUT).unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 fn is_safe_remote_catalog_base_url(url: &str) -> bool {
@@ -236,14 +236,15 @@ fn is_safe_remote_catalog_base_url(url: &str) -> bool {
         && hermes_tools::tools::url_safety::is_safe_url(url)
 }
 
+fn parse_http_catalog_host(url: &str) -> Option<String> {
+    reqwest::Url::parse(url)
+        .ok()
+        .filter(|parsed| matches!(parsed.scheme(), "http" | "https"))
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+}
+
 fn is_loopback_catalog_base_url(url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        return false;
-    };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return false;
-    }
-    let Some(host) = parsed.host_str() else {
+    let Some(host) = parse_http_catalog_host(url) else {
         return false;
     };
     if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("localhost.") {
@@ -252,7 +253,7 @@ fn is_loopback_catalog_base_url(url: &str) -> bool {
     let bare_host = host
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
-        .unwrap_or(host);
+        .unwrap_or(host.as_str());
     match bare_host.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback(),
         Ok(std::net::IpAddr::V6(ip)) => {
@@ -263,19 +264,13 @@ fn is_loopback_catalog_base_url(url: &str) -> bool {
 }
 
 fn is_private_lan_catalog_base_url(url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        return false;
-    };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return false;
-    }
-    let Some(host) = parsed.host_str() else {
+    let Some(host) = parse_http_catalog_host(url) else {
         return false;
     };
     let bare_host = host
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
-        .unwrap_or(host);
+        .unwrap_or(host.as_str());
     match bare_host.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(ip)) => ip.is_private(),
         Ok(std::net::IpAddr::V6(ip)) => {
@@ -363,10 +358,8 @@ fn openai_compatible_catalog_request(
     provider: &str,
     base_url: &str,
     api_key: Option<&str>,
-) -> Option<reqwest::RequestBuilder> {
-    catalog_http_client().map(|client| {
-        openai_compatible_catalog_request_with_client(client, provider, base_url, api_key)
-    })
+) -> reqwest::RequestBuilder {
+    openai_compatible_catalog_request_with_client(catalog_http_client(), provider, base_url, api_key)
 }
 
 /// `provider` selects the rows its picker keeps (see [`catalog_model_ids`]).
@@ -378,9 +371,7 @@ async fn fetch_openai_compatible_live_models(
     if cfg!(test) {
         return Vec::new();
     }
-    let Some(request) = openai_compatible_catalog_request(provider, base_url, api_key) else {
-        return Vec::new();
-    };
+    let request = openai_compatible_catalog_request(provider, base_url, api_key);
     fetch_model_catalog_ids(provider, request).await
 }
 
@@ -554,11 +545,8 @@ async fn fetch_nous_live_models() -> Vec<String> {
     let Some((base_url, token)) = resolve_nous_catalog_endpoint_and_token().await else {
         return Vec::new();
     };
-    let Some(client) = catalog_http_client() else {
-        return Vec::new();
-    };
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    fetch_model_catalog_ids("nous", client.get(url).bearer_auth(token)).await
+    fetch_model_catalog_ids("nous", catalog_http_client().get(url).bearer_auth(token)).await
 }
 
 #[cfg(test)]

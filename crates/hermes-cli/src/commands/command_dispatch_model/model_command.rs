@@ -41,7 +41,7 @@ async fn handle_model_command(app: &mut App, args: &[&str]) -> Result<CommandRes
                 &raw,
                 &known_providers,
                 provider_override.as_deref(),
-            )?;
+            );
             let (guarded, note) =
                 guard_provider_model_selection_for_config(&provider_model, &app.config).await?;
             if !requirements.is_empty() {

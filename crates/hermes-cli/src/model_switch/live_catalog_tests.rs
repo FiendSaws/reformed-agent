@@ -53,7 +53,6 @@ fn bf16_catalog_credentials_validate_env_overrides() {
 #[test]
 fn bf16_catalog_request_omits_query_and_preserves_colon_bearing_ids() {
     let req = openai_compatible_catalog_request("bf16", "https://api.bf16.ai/v1/", Some(" tok "))
-        .expect("catalog client")
         .build()
         .expect("request");
     assert_eq!(req.url().as_str(), "https://api.bf16.ai/v1/models");
@@ -66,7 +65,6 @@ fn bf16_catalog_request_omits_query_and_preserves_colon_bearing_ids() {
     assert!(req.headers().get("user-agent").is_none());
 
     let deepinfra = openai_compatible_catalog_request("deepinfra", "https://1.1.1.1/v1", None)
-        .expect("catalog client")
         .build()
         .expect("request");
     assert_eq!(
@@ -116,8 +114,7 @@ async fn catalog_http_client_refuses_redirects() {
         .mount(&server)
         .await;
 
-    let request = openai_compatible_catalog_request("bf16", &server.uri(), Some("bf16-secret"))
-        .expect("catalog client");
+    let request = openai_compatible_catalog_request("bf16", &server.uri(), Some("bf16-secret"));
     let models = fetch_model_catalog_ids("bf16", request).await;
     assert!(models.is_empty(), "3xx redirects must not be followed");
     server.verify().await;
@@ -179,10 +176,12 @@ fn configured_catalog_url_policy_enforces_https_and_exempts_local_or_loopback() 
 
     for allowed_local in [
         "http://127.0.0.1:11434/v1",
+        "https://127.0.0.1:11434/v1",
         "http://localhost:11434/v1",
         "http://[::1]:11434/v1",
         "http://[::ffff:127.0.0.1]:11434/v1",
         "http://192.168.1.50:11434/v1",
+        "https://192.168.1.50:11434/v1",
         "http://[fd12:3456:789a::1]:11434/v1",
     ] {
         assert!(
@@ -195,6 +194,7 @@ fn configured_catalog_url_policy_enforces_https_and_exempts_local_or_loopback() 
         "http://[fd00:ec2::254]/v1",
         "https://metadata.google.internal/v1",
         "ftp://127.0.0.1:11434/v1",
+        "ftp://192.168.1.50:11434/v1",
         "not-a-url",
     ] {
         assert!(
@@ -362,4 +362,32 @@ async fn provider_model_ids_for_config_respects_reka_replace_local_and_custom_lo
     )
     .await;
     assert_eq!(custom, vec!["gw-model".to_string()]);
+}
+
+#[tokio::test]
+async fn provider_model_ids_for_config_maps_nous_api_to_nous_catalog() {
+    let mut cfg = GatewayConfig::default();
+    cfg.llm_providers.insert(
+        "nous".into(),
+        LlmProviderConfig {
+            base_url: Some("https://1.0.0.1/v1".into()),
+            api_key: Some("nous-secret".into()),
+            discover_models: true,
+            ..Default::default()
+        },
+    );
+
+    let models = provider_model_ids_for_config_with_probe(
+        "nous-api",
+        &cfg,
+        |provider, base_url, api_key| async move {
+            assert_eq!(provider, "nous");
+            assert_eq!(base_url, "https://1.0.0.1/v1");
+            assert_eq!(api_key.as_deref(), Some("nous-secret"));
+            vec!["nous-live-model".to_string()]
+        },
+    )
+    .await;
+
+    assert_eq!(models.first().map(String::as_str), Some("nous-live-model"));
 }
